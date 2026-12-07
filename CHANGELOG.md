@@ -63,6 +63,8 @@ fails without it.
   inside every block; v1 header size bounded; trailing-padding guard in
   continuation blocks.
 - `readContiguousData` address + size wrap no longer bypasses the EOF probe.
+- SZIP decoding uses `github.com/shyrmapp/aec` v0.3.5 (out-of-range split
+  samples rejected, truncated streams report `io.ErrUnexpectedEOF`).
 
 ---
 

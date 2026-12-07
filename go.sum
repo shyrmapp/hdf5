@@ -1,5 +1,5 @@
-github.com/shyrmapp/aec v0.3.3 h1:NX+ifIJgr8BEKRWsKsmKROKJL4NSf7cJ/uq4zyJ7Kd4=
-github.com/shyrmapp/aec v0.3.3/go.mod h1:QxICK8IZvgudfAQnB5isgcgwprbaW8/dqmhg7aA0fD8=
+github.com/shyrmapp/aec v0.3.5 h1:VkLj7wAO5DAsKn6TtvMZeDErSM0st29N+yHPHQDyTzI=
+github.com/shyrmapp/aec v0.3.5/go.mod h1:QxICK8IZvgudfAQnB5isgcgwprbaW8/dqmhg7aA0fD8=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=

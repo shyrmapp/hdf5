@@ -3,7 +3,7 @@ module github.com/shyrmapp/hdf5
 go 1.27
 
 require (
-	github.com/shyrmapp/aec v0.3.3
+	github.com/shyrmapp/aec v0.3.5
 	github.com/stretchr/testify v1.12.1
 )
 
