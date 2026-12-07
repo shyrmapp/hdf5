@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   limit is charged with `sizeof(T)` per element instead of 8: reading uint8 as
   uint8 allocates one eighth of what float64 did.
 
+- `FuzzRead` seeds from the libhdf5-written fixtures too, reads every
+  dataset as float64 and int64 under a 4 MiB limit, and CI caps input
+  minimization at 5 s (it had used most of the 90 s budget: ~1k execs, now
+  ~30k).
+
 ### Removed
 
 - `Dataset.Read()` and `Dataset.ReadSlice()` (both returned float64).

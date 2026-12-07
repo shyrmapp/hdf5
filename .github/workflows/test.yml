@@ -80,7 +80,9 @@ jobs:
         cache: true
 
     - name: Fuzz FuzzRead
-      run: go test -run '^$' -fuzz FuzzRead -fuzztime 90s .
+      # Minimization is not counted as execs and defaults to 60 s per new
+      # input, which ate most of the 90 s budget (~1k execs vs ~30k).
+      run: go test -run '^$' -fuzz FuzzRead -fuzztime 90s -fuzzminimizetime 5s .
 
   lint:
     name: Lint

@@ -12,8 +12,8 @@ import (
 // FuzzRead feeds arbitrary bytes through the full untrusted-input surface:
 // open, walk the object tree, and exercise every public read path. The
 // invariant is "error, never panic" — any panic on malformed input is a bug.
-// Seeded with the official HDF5 test corpus (small files only, to keep
-// mutation throughput up).
+// Seeded with the official HDF5 test corpus and the libhdf5-written fixtures
+// (small files only, to keep mutation throughput up).
 func FuzzRead(f *testing.F) {
 	seedCorpus(f)
 
@@ -22,7 +22,9 @@ func FuzzRead(f *testing.F) {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Skip()
 		}
-		file, err := Open(path)
+		// A small limit keeps mutants that declare huge datasets from spending
+		// each exec allocating up to the 1 GiB default.
+		file, err := Open(path, WithMaxReadBytes(4<<20))
 		if err != nil {
 			return
 		}
@@ -31,7 +33,8 @@ func FuzzRead(f *testing.F) {
 		file.Walk(func(_ string, obj Object) {
 			switch v := obj.(type) {
 			case *Dataset:
-				_, _ = Read[float64](v)
+				_, _ = Read[float64](v) // every float and int up to 32 bits
+				_, _ = Read[int64](v)   // 64-bit and narrower integers
 				_, _ = v.ReadStrings()
 				_, _ = v.ReadCompound()
 				_, _ = v.ReadVLenBytes()
@@ -79,7 +82,10 @@ func fuzzAttrs(attrs []*core.Attribute, err error) {
 }
 
 func seedCorpus(f *testing.F) {
-	for _, dir := range []string{filepath.Join("testdata", "hdf5_official"), filepath.Join("testdata", "layout_v4")} {
+	for _, dir := range []string{
+		filepath.Join("testdata", "hdf5_official"), filepath.Join("testdata", "layout_v4"),
+		filepath.Join("testdata", "c_interop"), "testdata",
+	} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			f.Fatal(err)
