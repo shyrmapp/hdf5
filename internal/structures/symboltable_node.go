@@ -54,6 +54,12 @@ func ParseSymbolTableNode(r io.ReaderAt, address uint64, sb *core.Superblock) (*
 		capacity = numSymbols // Increase if needed (for files with larger K)
 	}
 
+	entrySize := int(sb.LengthSize) + int(sb.OffsetSize) + 4 + 4 + 16
+	dataSize := int(numSymbols) * entrySize
+	if uint64(dataSize) > core.BlockLimit(r, address+8) {
+		return nil, fmt.Errorf("SNOD claims %d entries, past the end of the file", numSymbols)
+	}
+
 	node := &SymbolTableNode{
 		Version:    version,
 		NumSymbols: numSymbols,
@@ -70,13 +76,8 @@ func ParseSymbolTableNode(r io.ReaderAt, address uint64, sb *core.Superblock) (*
 	// - 4 bytes: Cache type.
 	// - 4 bytes: Reserved.
 	// - 16 bytes: Scratch-pad (cache-type specific).
-	entrySize := int(sb.LengthSize) + int(sb.OffsetSize) + 4 + 4 + 16
 
 	// Read all entries.
-	dataSize := int(numSymbols) * entrySize
-	if uint64(dataSize) > core.BlockLimit(r, address+8) {
-		return nil, fmt.Errorf("SNOD claims %d entries, past the end of the file", numSymbols)
-	}
 	data := make([]byte, dataSize)
 
 	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
