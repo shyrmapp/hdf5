@@ -705,9 +705,18 @@ func linkFromWrapperHeader(file *File, header *core.ObjectHeader, name string) O
 }
 
 func loadObject(file *File, address uint64, name string) (Object, error) {
+	// Redirect SNODs are followed in a loop: a chain of distinct ones must not
+	// recurse to its length (a stack overflow is fatal). They stay marked in
+	// loadingGroups until this call returns, so a chain that loops back errors.
+	var onPath []uint64
+	defer func() {
+		for _, a := range onPath {
+			delete(file.loadingGroups, a)
+		}
+	}()
+
 	// Check signature first - SNOD means traditional group format.
-	sig := readSignature(file.reader, address)
-	if sig == SignatureSNOD {
+	for readSignature(file.reader, address) == SignatureSNOD {
 		// SNOD is a symbol table node - it might be:
 		// 1. A true group with multiple children.
 		// 2. A redirect node with single entry (v0 files).
@@ -746,9 +755,9 @@ func loadObject(file *File, address uint64, name string) (Object, error) {
 						return nil, fmt.Errorf("SNOD redirect cycle at 0x%x", address)
 					}
 					file.loadingGroups[address] = true
-					obj, err := loadObject(file, entry.ObjectAddress, name)
-					delete(file.loadingGroups, address)
-					return obj, err
+					onPath = append(onPath, address)
+					address = entry.ObjectAddress
+					continue
 				}
 			}
 		}

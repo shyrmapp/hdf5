@@ -3,6 +3,7 @@ package hdf5
 import (
 	"bytes"
 	"encoding/binary"
+	"runtime/debug"
 	"testing"
 
 	"github.com/shyrmapp/hdf5/internal/core"
@@ -51,6 +52,38 @@ func TestLoadObject_SelfPointingSNODRedirect(t *testing.T) {
 // A traditional group whose children point back at itself must cut the cycle.
 func TestLoadObject_TraditionalGroupCycle(t *testing.T) {
 	obj, err := loadObject(cyclicSNODFile(0x300, 2), 0x300, "x")
+	require.NoError(t, err)
+	require.NotNil(t, obj)
+}
+
+// A long chain of distinct single-entry SNOD redirects (a cycle guard does not
+// stop it) must not recurse to its length: a file of a few MiB would overflow
+// the goroutine stack, which is fatal, not an error.
+func TestLoadObject_LongSNODRedirectChain(t *testing.T) {
+	const n, base, step = 100_000, 0x300, 48
+	f := cyclicSNODFile(0x300, 1)
+	img := make([]byte, base+n*step+0x40)
+	r := f.reader.(*bytes.Reader)
+	_, err := r.ReadAt(img[:0x400], 0)
+	require.NoError(t, err)
+	le := binary.LittleEndian
+	for i := 0; i < n; i++ {
+		o := base + i*step
+		copy(img[o:], "SNOD")
+		img[o+4] = 1
+		le.PutUint16(img[o+6:], 1)
+		le.PutUint64(img[o+8:], 0) // name "x"
+		next := uint64(base + (i+1)*step)
+		if i == n-1 {
+			next = base + n*step // a copy of the root header
+		}
+		le.PutUint64(img[o+16:], next)
+	}
+	copy(img[base+n*step:], img[:0x40])
+	copy(img[0x200:], "TREE") // empty group B-tree for the terminal group
+	f.reader = bytes.NewReader(img)
+	defer debug.SetMaxStack(debug.SetMaxStack(8 << 20)) // 100k frames would not fit
+	obj, err := loadObject(f, base, "x")
 	require.NoError(t, err)
 	require.NotNil(t, obj)
 }
