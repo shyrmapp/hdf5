@@ -13,6 +13,9 @@ type Numeric = core.Numeric
 
 // hyperslabSelection is a rectangular selection: start, count, and the
 // stride/block every ReadSlice uses (all 1s).
+//
+// shortcut: the readers still handle stride/block > 1, which nothing public
+// can request since v0.21.0; strip it if the readers are next reworked.
 type hyperslabSelection struct {
 	Start  []uint64
 	Count  []uint64
