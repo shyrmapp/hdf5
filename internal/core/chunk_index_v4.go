@@ -315,7 +315,10 @@ func fixedArrayChunkEntries(r io.ReaderAt, layout *DataLayoutMessage, sb *Superb
 	// entrySize + 4-byte checksum) each (H5FAdblock.c / H5FAcache.c); the
 	// last page holds the remainder. Pages whose bitmap bit is clear were never
 	// written and hold only undefined addresses.
-	npages := (hdr.maxNelmts + pageNelmts - 1) / pageNelmts
+	npages := hdr.maxNelmts / pageNelmts
+	if hdr.maxNelmts%pageNelmts != 0 {
+		npages++
+	}
 	bitmapBytes := (npages + 7) / 8
 	prefix, err := readIndexBlob(r, hdr.dblkAddr, dblkHdrSize+bitmapBytes+4, "FADB")
 	if err != nil {
@@ -414,6 +417,9 @@ func newExtArrayInfo(clientID, eltSize, maxNelmtsBits, idxBlkElmts, dataBlkMinEl
 		return nil, fmt.Errorf("invalid extensible array max nelmts bits: %d", maxNelmtsBits)
 	}
 
+	if pageBits > 32 {
+		return nil, fmt.Errorf("invalid extensible array page bits: %d", pageBits)
+	}
 	info := &extArrayInfo{
 		clientID:    clientID,
 		eltSize:     uint64(eltSize),
@@ -424,6 +430,9 @@ func newExtArrayInfo(clientID, eltSize, maxNelmtsBits, idxBlkElmts, dataBlkMinEl
 		nDblkAddrs:  2 * (smin - 1),
 	}
 
+	if uint64(maxNelmtsBits)+1 < floorLog2(dmin) {
+		return nil, errors.New("inconsistent extensible array geometry")
+	}
 	nsblks := 1 + uint64(maxNelmtsBits) - floorLog2(dmin)
 	if info.iblkNsblks > nsblks {
 		return nil, errors.New("inconsistent extensible array geometry")
@@ -446,6 +455,14 @@ func newExtArrayInfo(clientID, eltSize, maxNelmtsBits, idxBlkElmts, dataBlkMinEl
 	return info, nil
 }
 
+// extBlock is a cached EASB/EADB body. owner is the slot that claimed the
+// address: sharing one block between slots would multiply its entries, and a
+// slot of another size would index past the cached body.
+type extBlock struct {
+	data  []byte
+	owner uint64
+}
+
 // extArrayWalker resolves extensible array element slots to their raw bytes,
 // caching the super/data blocks it loads along the way.
 type extArrayWalker struct {
@@ -453,9 +470,14 @@ type extArrayWalker struct {
 	sb        *Superblock
 	info      *extArrayInfo
 	iblk      []byte
-	dblkCache map[uint64][]byte
-	sblkCache map[uint64][]byte
+	dblkCache map[uint64]extBlock
+	sblkCache map[uint64]extBlock
+	budget    *byteBudget
 	skipTo    uint64 // When element reports ok=false: first index past the unallocated range.
+}
+
+func newExtArrayWalker(r io.ReaderAt, sb *Superblock, info *extArrayInfo, iblk []byte) *extArrayWalker {
+	return &extArrayWalker{r: r, sb: sb, info: info, iblk: iblk, dblkCache: map[uint64]extBlock{}, sblkCache: map[uint64]extBlock{}, budget: newByteBudget(r)}
 }
 
 // element returns the raw element bytes for array index idx, or ok=false when
@@ -491,16 +513,21 @@ func (w *extArrayWalker) element(idx uint64) ([]byte, bool, error) {
 		return nil, false, errors.New("paged extensible array data blocks not yet supported")
 	}
 
-	dblk, cached := w.dblkCache[dblkAddr]
+	owner := info.sblkDblk[sblk] + dblkIdx
+	blk, cached := w.dblkCache[dblkAddr]
 	if !cached {
-		dblk, err = w.readDataBlock(dblkAddr, info.sblkNelmts[sblk])
+		data, err := w.readDataBlock(dblkAddr, info.sblkNelmts[sblk])
 		if err != nil {
 			return nil, false, err
 		}
-		w.dblkCache[dblkAddr] = dblk
+		blk = extBlock{data, owner}
+		w.dblkCache[dblkAddr] = blk
+	}
+	if blk.owner != owner {
+		return nil, false, fmt.Errorf("extensible array data block 0x%x shared between slots", dblkAddr)
 	}
 	off := elmtIdx * info.eltSize
-	return dblk[off : off+info.eltSize], true, nil
+	return blk.data[off : off+info.eltSize], true, nil
 }
 
 // dataBlockAddress resolves the file address of data block dblkIdx of super
@@ -543,16 +570,19 @@ func (w *extArrayWalker) superBlockDataBlockAddress(sblk, dblkIdx uint64) (uint6
 		return 0, false, nil
 	}
 
-	sblkData, cached := w.sblkCache[sblkAddr]
+	blk, cached := w.sblkCache[sblkAddr]
 	if !cached {
-		var err error
-		sblkData, err = w.readSuperBlock(sblkAddr, info.sblkNdblks[sblk])
+		data, err := w.readSuperBlock(sblkAddr, info.sblkNdblks[sblk])
 		if err != nil {
 			return 0, false, err
 		}
-		w.sblkCache[sblkAddr] = sblkData
+		blk = extBlock{data, sblk}
+		w.sblkCache[sblkAddr] = blk
 	}
-	return utils.ReadUint(sblkData[dblkIdx*offU:], int(w.sb.OffsetSize), w.sb.Endianness), true, nil
+	if blk.owner != sblk {
+		return 0, false, fmt.Errorf("extensible array super block 0x%x shared between slots", sblkAddr)
+	}
+	return utils.ReadUint(blk.data[dblkIdx*offU:], int(w.sb.OffsetSize), w.sb.Endianness), true, nil
 }
 
 // readSuperBlock reads an "EASB" super block and returns its raw data block
@@ -562,6 +592,9 @@ func (w *extArrayWalker) superBlockDataBlockAddress(sblk, dblkIdx uint64) (uint6
 func (w *extArrayWalker) readSuperBlock(addr, ndblks uint64) ([]byte, error) {
 	offU := uint64(w.sb.OffsetSize)
 	hdrSize := 6 + offU + w.info.arrOffSize
+	if err := w.budget.spend(hdrSize + ndblks*offU + 4); err != nil {
+		return nil, err
+	}
 	buf, err := readIndexBlob(w.r, addr, hdrSize+ndblks*offU+4, "EASB")
 	if err != nil {
 		return nil, err
@@ -579,6 +612,9 @@ func (w *extArrayWalker) readSuperBlock(addr, ndblks uint64) ([]byte, error) {
 func (w *extArrayWalker) readDataBlock(addr, nelmts uint64) ([]byte, error) {
 	offU := uint64(w.sb.OffsetSize)
 	hdrSize := 6 + offU + w.info.arrOffSize
+	if err := w.budget.spend(hdrSize + nelmts*w.info.eltSize + 4); err != nil {
+		return nil, err
+	}
 	buf, err := readIndexBlob(w.r, addr, hdrSize+nelmts*w.info.eltSize+4, "EADB")
 	if err != nil {
 		return nil, err
@@ -625,14 +661,7 @@ func extensibleArrayChunkEntries(r io.ReaderAt, layout *DataLayoutMessage, sb *S
 		return nil, err
 	}
 
-	walker := &extArrayWalker{
-		r:         r,
-		sb:        sb,
-		info:      info,
-		iblk:      iblk,
-		dblkCache: make(map[uint64][]byte),
-		sblkCache: make(map[uint64][]byte),
-	}
+	walker := newExtArrayWalker(r, sb, info, iblk)
 
 	nChunks, err := gridChunkCount(grid)
 	if err != nil {
@@ -748,6 +777,7 @@ type btreeV2ChunkWalker struct {
 	recType uint8
 	limit   uint64 // Header's total record count; the walk may not exceed it.
 	visited map[uint64]bool
+	budget  *byteBudget
 	entries []ChunkLocation
 	decode  func(rec []byte) ChunkLocation
 }
@@ -767,6 +797,9 @@ func (w *btreeV2ChunkWalker) walk(addr, nrec uint64, depth int) error {
 
 	if depth == 0 {
 		// Leaf: sig "BTLF"(4) version(1) type(1) records checksum(4).
+		if err := w.budget.spend(6 + nrec*recSize + 4); err != nil {
+			return err
+		}
 		buf, err := readIndexBlob(w.r, addr, 6+nrec*recSize+4, "BTLF")
 		if err != nil {
 			return err
@@ -783,6 +816,9 @@ func (w *btreeV2ChunkWalker) walk(addr, nrec uint64, depth int) error {
 	ptrSize := offU + uint64(w.geo.nrecSize) //nolint:gosec // G115: value bounded by the enclosing length checks
 	if depth > 1 {
 		ptrSize += uint64(limitEncSize(w.geo.cumMaxNrec[depth-1])) //nolint:gosec // G115: value bounded by the enclosing length checks
+	}
+	if err := w.budget.spend(6 + nrec*recSize + (nrec+1)*ptrSize + 4); err != nil {
+		return err
 	}
 	buf, err := readIndexBlob(w.r, addr, 6+nrec*recSize+(nrec+1)*ptrSize+4, "BTIN")
 	if err != nil {
@@ -861,7 +897,7 @@ func btreeV2ChunkEntries(r io.ReaderAt, layout *DataLayoutMessage, sb *Superbloc
 	}
 	w := &btreeV2ChunkWalker{
 		r: r, sb: sb, geo: geo, recType: recType, limit: total,
-		visited: map[uint64]bool{},
+		visited: map[uint64]bool{}, budget: newByteBudget(r),
 		decode: func(rec []byte) ChunkLocation {
 			return decodeBTreeV2ChunkRecord(rec, recType, sizeLen, rank, layout, sb)
 		},
