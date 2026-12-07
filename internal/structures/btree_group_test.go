@@ -295,20 +295,23 @@ func TestReadGroupBTreeEntries_InvalidNodeType(t *testing.T) {
 	}
 }
 
-func TestReadGroupBTreeEntries_NonLeafNode(t *testing.T) {
+// A level-1 node whose child is itself (or any node not one level lower)
+// must fail instead of recursing.
+func TestReadGroupBTreeEntries_NonLeafLevelMismatch(t *testing.T) {
+	sb := createMockSuperblock()
 	buf := make([]byte, 1024)
 	copy(buf[0:4], "TREE")
-	buf[4] = 0
-	buf[5] = 1 // Level 1 (non-leaf)
+	buf[5] = 1
 	binary.LittleEndian.PutUint16(buf[6:8], 1)
+	// Child[0] sits after the header and Key[0]; point it at a second level-1 node.
+	childPos := 8 + 2*int(sb.OffsetSize) + int(sb.LengthSize)
+	binary.LittleEndian.PutUint64(buf[childPos:], 0x100)
+	copy(buf[0x100:], buf[:8]) // the child is a level-1 node too
 
-	reader := &mockReaderAt{data: buf}
-	sb := createMockSuperblock()
-
-	entries, err := ReadGroupBTreeEntries(reader, 0, sb)
+	entries, err := ReadGroupBTreeEntries(&mockReaderAt{data: buf}, 0, sb)
 	require.Error(t, err)
 	require.Nil(t, entries)
-	require.Contains(t, err.Error(), "non-leaf B-tree nodes not supported")
+	require.Contains(t, err.Error(), "has level 1, expected 0")
 }
 
 func TestReadGroupBTreeEntries_ReadErrors(t *testing.T) {
@@ -513,4 +516,17 @@ func TestReadGroupBTreeEntries_DuplicateSNODPointersDeduped(t *testing.T) {
 	entries, err := ReadGroupBTreeEntries(bytes.NewReader(buf), 0, sb)
 	require.NoError(t, err)
 	require.Len(t, entries, 3)
+}
+
+// A leaf child that is not a valid SNOD used to be skipped silently, yielding a
+// truncated group; the file is corrupt, so surface it.
+func TestReadGroupBTreeEntries_BadSNODSurfaces(t *testing.T) {
+	sb := createMockSuperblock()
+	buf := make([]byte, 1024)
+	copy(buf[0:4], "TREE")
+	binary.LittleEndian.PutUint16(buf[6:8], 1)
+	binary.LittleEndian.PutUint64(buf[8+2*int(sb.OffsetSize)+int(sb.LengthSize):], 0x200) // zeros, not "SNOD"
+
+	_, err := ReadGroupBTreeEntries(&mockReaderAt{data: buf}, 0, sb)
+	require.ErrorContains(t, err, "SNOD at 0x200")
 }

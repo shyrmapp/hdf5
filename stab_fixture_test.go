@@ -37,6 +37,17 @@ func TestSymbolTableGroupSizes(t *testing.T) {
 	}
 }
 
+// TestMultiLevelGroupBTree: 400 links in an old-style group force a level-1
+// group B-tree (verified in the fixture: root TREE level 1, 4 leaves).
+func TestMultiLevelGroupBTree(t *testing.T) {
+	for _, fn := range []string{"stab_multilevel_o8.h5", "stab_multilevel_o4.h5"} {
+		t.Run(fn, func(t *testing.T) {
+			got := walkPaths(t, "testdata/c_interop/"+fn)
+			require.Len(t, got, 403) // root + grp + d00000 + 400 soft links
+		})
+	}
+}
+
 // TestSymbolTableUncachedSizes: when the parent's SNOD entry carries no cached
 // symbol table (CacheType 0; libhdf5 writes them cached, so the fixtures were
 // patched with the entry's cache cleared; h5dump still lists all 5 datasets),

@@ -27,6 +27,9 @@ func readerSize(r io.ReaderAt) (uint64, bool) {
 	return 0, false
 }
 
+// ReaderSize is readerSize for packages outside core.
+func ReaderSize(r io.ReaderAt) (uint64, bool) { return readerSize(r) }
+
 // blockLimit returns the largest number of bytes a metadata block starting at
 // address may occupy: the remaining file size, else maxMetadataBlock.
 func blockLimit(r io.ReaderAt, address uint64) uint64 {
