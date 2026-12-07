@@ -96,7 +96,7 @@ func ParseAttributeMessage(data []byte, endianness binary.ByteOrder) (*Attribute
 	// For version 3+, no padding (sizes are exact).
 	// Reference: H5Oattr.c - H5O_ALIGN_OLD macro: (8 * (((X) + 7) / 8))
 	alignTo8 := func(size uint16) int {
-		return int((size + 7) & ^uint16(7))
+		return (int(size) + 7) &^ 7
 	}
 
 	if version < 3 {
@@ -311,11 +311,15 @@ func (a *Attribute) ReadValue() (interface{}, error) {
 		}
 
 		values := make([]string, totalElements)
+		// Many refs may name one big object: read each collection once and
+		// bound the collections plus returned strings by the file size.
+		collections := map[uint64]*GlobalHeapCollection{}
+		budget := newByteBudget(a.reader)
 		for i := uint64(0); i < totalElements; i++ {
 			offset := i * refSize
 			elementData := a.Data[offset : offset+refSize]
 
-			str, err := a.readVariableLengthString(elementData)
+			str, err := a.readVariableLengthString(elementData, collections, budget)
 			if err != nil {
 				return nil, fmt.Errorf("failed to read variable-length string element %d: %w", i, err)
 			}
@@ -339,7 +343,7 @@ func (a *Attribute) ReadValue() (interface{}, error) {
 //   - Object Index (4 bytes): Index of the object within the collection
 //
 // Reference: HDF5 Format Specification III.E (Global Heap), H5Tvlen.c.
-func (a *Attribute) readVariableLengthString(data []byte) (string, error) {
+func (a *Attribute) readVariableLengthString(data []byte, collections map[uint64]*GlobalHeapCollection, budget *byteBudget) (string, error) {
 	// Expected size: 4 (length) + offsetSize (heap address) + 4 (object index)
 	expectedSize := 4 + a.offsetSize + 4
 	if len(data) < expectedSize {
@@ -362,9 +366,17 @@ func (a *Attribute) readVariableLengthString(data []byte) (string, error) {
 	}
 
 	// Read the global heap collection.
-	collection, err := ReadGlobalHeapCollection(a.reader, ref.HeapAddress, a.offsetSize)
-	if err != nil {
-		return "", fmt.Errorf("failed to read global heap collection at 0x%X: %w", ref.HeapAddress, err)
+	collection, ok := collections[ref.HeapAddress]
+	if !ok {
+		var err error
+		collection, err = ReadGlobalHeapCollection(a.reader, ref.HeapAddress, a.offsetSize)
+		if err != nil {
+			return "", fmt.Errorf("failed to read global heap collection at 0x%X: %w", ref.HeapAddress, err)
+		}
+		if err := budget.spend(collection.Size); err != nil {
+			return "", err
+		}
+		collections[ref.HeapAddress] = collection
 	}
 
 	// Get the object from the collection.
@@ -375,6 +387,9 @@ func (a *Attribute) readVariableLengthString(data []byte) (string, error) {
 
 	// Convert object data to string.
 	// Variable-length strings are typically null-terminated.
+	if err := budget.spend(uint64(len(obj.Data))); err != nil {
+		return "", err
+	}
 	str := string(obj.Data)
 
 	// Remove trailing null bytes if present.

@@ -134,3 +134,35 @@ func TestBTreeV2ByteBudget(t *testing.T) {
 	_, err = b.heapIDs()
 	require.NoError(t, err)
 }
+
+// A name of 65529..65535 bytes pads to 65536; uint16 arithmetic wrapped that to 0.
+func TestAttributeV1NamePaddingNoWrap(t *testing.T) {
+	const nameSize = 65529
+	msg := cat([]byte{1, 0}, le16(nameSize), le16(8), le16(8),
+		make([]byte, 65536),
+		[]byte{0x00, 0x10, 0, 0}, le32(4), // int32 datatype
+		[]byte{1, 0, 0, 0, 0, 0, 0, 0}, // scalar dataspace
+		le32(42))
+	a, err := ParseAttributeMessage(msg, hostileSB().Endianness)
+	require.NoError(t, err)
+	require.Equal(t, []byte{42, 0, 0, 0}, a.Data)
+}
+
+// N refs to one heap object must not yield N copies beyond the file's size.
+func TestAttributeVLenStringBudget(t *testing.T) {
+	const n = 10000
+	obj := bytes.Repeat([]byte("x"), 1000)
+	gcol := cat([]byte("GCOL"), []byte{1, 0, 0, 0}, le64(16+16+1000+16+8), // header, size
+		le16(1), le16(1), le32(0), le64(1000), obj)
+	file := padTo(cat(make([]byte, 256), gcol), 4096)
+	ref := cat(le32(1000), le64(256), le32(1))
+	a := &Attribute{
+		Datatype:   &DatatypeMessage{Class: DatatypeVarLen, ClassBitField: 1, Size: 16},
+		Dataspace:  &DataspaceMessage{Type: DataspaceSimple, Dimensions: []uint64{n}},
+		Data:       bytes.Repeat(ref, n),
+		reader:     bytes.NewReader(file),
+		offsetSize: 8,
+	}
+	err := guard(t, func() error { _, e := a.ReadValue(); return e })
+	require.ErrorContains(t, err, "budget")
+}
