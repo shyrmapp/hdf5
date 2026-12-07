@@ -109,7 +109,7 @@ func ParseBTreeV1Node(r io.ReaderAt, address uint64, offsetSize uint8, ndims int
 	}
 
 	// Parse keys and children.
-	node.Keys = make([]ChunkKey, node.EntriesUsed+1) // +1 because there's always 1 more key than children.
+	node.Keys = make([]ChunkKey, int(node.EntriesUsed)+1) // +1 because there's always 1 more key than children.
 	node.Children = make([]uint64, node.EntriesUsed)
 
 	dataOffset := 0
@@ -169,10 +169,10 @@ type ChunkEntry struct {
 // exactly one and no node may be visited twice, so hostile files cannot
 // cause unbounded recursion.
 func (node *BTreeV1Node) CollectAllChunks(r io.ReaderAt, offsetSize uint8, chunkDims []uint64) ([]ChunkEntry, error) {
-	return node.collectChunks(r, offsetSize, chunkDims, map[uint64]bool{})
+	return node.collectChunks(r, offsetSize, chunkDims, map[uint64]bool{}, new(uint64))
 }
 
-func (node *BTreeV1Node) collectChunks(r io.ReaderAt, offsetSize uint8, chunkDims []uint64, visited map[uint64]bool) ([]ChunkEntry, error) {
+func (node *BTreeV1Node) collectChunks(r io.ReaderAt, offsetSize uint8, chunkDims []uint64, visited map[uint64]bool, parsed *uint64) ([]ChunkEntry, error) {
 	ndims := len(chunkDims)
 	var chunks []ChunkEntry
 
@@ -199,12 +199,19 @@ func (node *BTreeV1Node) collectChunks(r io.ReaderAt, offsetSize uint8, chunkDim
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse child node at 0x%x: %w", childAddr, err)
 		}
+		// Legitimate nodes are disjoint, so their sizes cannot sum past the file;
+		// staggered overlapping nodes would otherwise re-read the same bytes.
+		keySize := uint64(8 + 8*ndims)
+		*parsed += uint64(8+2*int(offsetSize)) + uint64(childNode.EntriesUsed)*(keySize+uint64(offsetSize)) + keySize
+		if total, ok := readerSize(r); ok && *parsed > total {
+			return nil, fmt.Errorf("b-tree nodes total %d bytes, exceeding file size %d", *parsed, total)
+		}
 		if childNode.NodeLevel != node.NodeLevel-1 {
 			return nil, fmt.Errorf("b-tree child at 0x%x has level %d, expected %d",
 				childAddr, childNode.NodeLevel, node.NodeLevel-1)
 		}
 
-		childChunks, err := childNode.collectChunks(r, offsetSize, chunkDims, visited)
+		childChunks, err := childNode.collectChunks(r, offsetSize, chunkDims, visited, parsed)
 		if err != nil {
 			return nil, fmt.Errorf("failed to collect chunks from child at 0x%x: %w", childAddr, err)
 		}

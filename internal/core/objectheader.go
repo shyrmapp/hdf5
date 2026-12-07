@@ -272,10 +272,13 @@ func parseV2Header(r io.ReaderAt, headerAddr uint64, flags uint8, sb *Superblock
 		return nil, "", err
 	}
 
-	for current < end {
+	for n := 0; current < end; n++ {
 		// Trailing bytes too short for a message header are padding.
 		if end-current < msgHeaderSize {
 			break
+		}
+		if err := checkMessages(n); err != nil { // empty messages count too
+			return nil, "", err
 		}
 		// Always read 6 bytes - enough for either 4-byte or 6-byte header
 		headerBuf := make([]byte, 6)
@@ -300,6 +303,10 @@ func parseV2Header(r io.ReaderAt, headerAddr uint64, flags uint8, sb *Superblock
 		if msgSize == 0 {
 			current += msgHeaderSize
 			continue
+		}
+		// The message must end inside the checksummed block.
+		if uint64(msgSize) > end-current-msgHeaderSize {
+			return nil, "", fmt.Errorf("object header message at 0x%x overruns its block", current)
 		}
 
 		data := make([]byte, int(msgSize))
@@ -403,7 +410,13 @@ func parseV2ContinuationBlock(r io.ReaderAt, blockAddr, blockSize uint64, flags 
 	var name string
 	current := msgStart
 
-	for current < msgEnd {
+	for n := 0; current < msgEnd; n++ {
+		if msgEnd-current < msgHeaderSize {
+			break // trailing padding
+		}
+		if err := checkMessages(n); err != nil {
+			return nil, "", err
+		}
 		headerBuf := make([]byte, 6)
 		//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
 		if _, err := r.ReadAt(headerBuf, int64(current)); err != nil {
@@ -421,6 +434,9 @@ func parseV2ContinuationBlock(r io.ReaderAt, blockAddr, blockSize uint64, flags 
 		if msgSize == 0 {
 			current += msgHeaderSize
 			continue
+		}
+		if uint64(msgSize) > msgEnd-current-msgHeaderSize {
+			return nil, "", fmt.Errorf("OCHK message at 0x%x overruns its block", current)
 		}
 
 		data := make([]byte, int(msgSize))

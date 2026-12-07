@@ -354,3 +354,50 @@ func TestParseBTreeV1Node_3DChunks(t *testing.T) {
 	require.Equal(t, uint64(3), node.Keys[0].Scaled[1])
 	require.Equal(t, uint64(4), node.Keys[0].Scaled[2])
 }
+
+func v1Node(level uint8, entries uint16, size int) []byte {
+	b := make([]byte, size)
+	copy(b, "TREE")
+	b[4], b[5] = 1, level
+	binary.LittleEndian.PutUint16(b[6:], entries)
+	return b
+}
+
+func TestParseBTreeV1Node_MaxEntriesNoPanic(t *testing.T) {
+	// 65535 entries: uint16 EntriesUsed+1 wrapped to 0 and Keys[0] panicked.
+	b := v1Node(0, 65535, 24+65535*(8+8+8)+(8+8)+16)
+	n, err := ParseBTreeV1Node(bytes.NewReader(b), 0, 8, 1, []uint64{1})
+	require.NoError(t, err)
+	require.Len(t, n.Keys, 65536)
+}
+
+func TestCollectAllChunks_OverlappingNodesBounded(t *testing.T) {
+	// A root lists 1000 leaves 24 bytes apart (header-sized stride), each
+	// claiming 1000 entries: ~24 MB of reads from a ~60 KB file.
+	const n, stride = 1000, 24
+	base := 24 + n*24 + 16
+	b := make([]byte, base+n*stride+1000*24+64)
+	copy(b, v1Node(1, n, 24))
+	for i := 0; i < n; i++ {
+		binary.LittleEndian.PutUint64(b[24+16+i*24-8+8:], uint64(base+i*stride)) // child i
+		copy(b[base+i*stride:], v1Node(0, n, 24))
+	}
+	r := &countingReader{r: bytes.NewReader(b)}
+	root, err := ParseBTreeV1Node(r, 0, 8, 1, []uint64{1})
+	require.NoError(t, err)
+	r.n = 0
+	_, err = root.CollectAllChunks(r, 8, []uint64{1})
+	require.Error(t, err)
+	require.LessOrEqual(t, r.n, 2*uint64(len(b)))
+}
+
+type countingReader struct {
+	r *bytes.Reader
+	n uint64
+}
+
+func (c *countingReader) ReadAt(p []byte, off int64) (int, error) {
+	c.n += uint64(len(p))
+	return c.r.ReadAt(p, off)
+}
+func (c *countingReader) Size() int64 { return c.r.Size() }
