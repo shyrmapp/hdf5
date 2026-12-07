@@ -35,6 +35,8 @@ type ExternalLink struct {
 	name       string
 	fileName   string
 	objectPath string
+
+	maxReadBytes uint64 // the parent file's WithMaxReadBytes, applied to the target
 }
 
 // Name returns the link's name.
@@ -62,7 +64,7 @@ func (e *ExternalLink) Resolve(dir string) (*File, Object, error) {
 		path = filepath.Join(dir, path)
 	}
 
-	f, err := Open(path)
+	f, err := Open(path, WithMaxReadBytes(e.maxReadBytes))
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to open external file %q: %w", path, err)
 	}

@@ -337,7 +337,7 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 						&SoftLink{name: linkMsg.Name, target: linkMsg.TargetPath})
 				case linkMsg.IsExternalLink():
 					group.children = append(group.children,
-						&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath})
+						&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes})
 				}
 			}
 		}
@@ -380,7 +380,7 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 					}
 					if linkMsg.IsExternalLink() {
 						group.children = append(group.children,
-							&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath})
+							&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes})
 						continue
 					}
 					if !linkMsg.IsHardLink() {
@@ -699,7 +699,7 @@ func linkFromWrapperHeader(file *File, header *core.ObjectHeader, name string) O
 		return &SoftLink{name: linkMsg.Name, target: linkMsg.TargetPath}
 	}
 	if linkMsg.IsExternalLink() {
-		return &ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath}
+		return &ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes}
 	}
 	return nil
 }
