@@ -56,3 +56,13 @@ func TestParseV2ContinuationBlock_Hostile(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestParseV1Header_ZeroSizeMessagesCapped(t *testing.T) {
+	sb := &Superblock{Version: Version0, OffsetSize: 8, LengthSize: 8, Endianness: binary.LittleEndian}
+	b := make([]byte, 16+8*(maxHeaderMessages+10))
+	b[0] = 1
+	binary.LittleEndian.PutUint16(b[2:], 1)
+	binary.LittleEndian.PutUint32(b[8:], 0xFFFFFFF0) // declared size far past the file
+	_, _, _, err := parseV1Header(bytes.NewReader(b), 0, sb)
+	require.Error(t, err)
+}

@@ -51,7 +51,9 @@ func parseV1Header(r io.ReaderAt, headerAddr uint64, sb *Superblock) ([]*HeaderM
 	// Messages start after the 16-byte header prefix.
 	// headerSize is the size of message data, NOT including the prefix.
 	current := headerAddr + 16
-	end := headerAddr + 16 + uint64(headerSize)
+	// Clamp the declared size to the file (and the per-block cap): a hostile
+	// size would otherwise walk up to 4 GiB of message slots.
+	end := headerAddr + 16 + min(uint64(headerSize), maxHeaderBlock, blockLimit(r, headerAddr))
 
 	var messages []*HeaderMessage
 	var name string
@@ -201,10 +203,13 @@ func parseV1MessagesInBlock(r io.ReaderAt, start, end uint64, maxMessages uint16
 	current := start
 	messageCount := uint16(0)
 
-	for current < end {
+	for slots := 0; current < end; slots++ {
 		// Check if we've read enough messages
 		if messageCount >= maxMessages {
 			break
+		}
+		if err := checkMessages(slots); err != nil { // zero-size messages are not counted above
+			return nil, "", err
 		}
 
 		// Check if we have enough space for message header
