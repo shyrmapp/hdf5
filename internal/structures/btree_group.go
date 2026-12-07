@@ -86,6 +86,7 @@ func ReadGroupBTreeEntries(r io.ReaderAt, address uint64, sb *core.Superblock) (
 
 	// Collect all SNOD addresses (children)
 	var snodAddresses []uint64
+	seen := make(map[uint64]bool, entriesUsed) // repeated pointers would re-read (and re-emit) one SNOD
 	pos := 0
 	for i := uint16(0); i < entriesUsed; i++ {
 		// Skip key (heap offset) - we don't need it for enumeration
@@ -95,7 +96,8 @@ func ReadGroupBTreeEntries(r io.ReaderAt, address uint64, sb *core.Superblock) (
 		childAddr := utils.ReadUint(data[pos:], int(sb.OffsetSize), sb.Endianness)
 		pos += int(sb.OffsetSize)
 
-		if childAddr != 0 && childAddr != 0xFFFFFFFFFFFFFFFF {
+		if childAddr != 0 && childAddr != 0xFFFFFFFFFFFFFFFF && !seen[childAddr] {
+			seen[childAddr] = true
 			snodAddresses = append(snodAddresses, childAddr)
 		}
 	}

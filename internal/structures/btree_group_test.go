@@ -1,6 +1,7 @@
 package structures
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"testing"
@@ -494,4 +495,22 @@ func BenchmarkReadAddress(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = utils.ReadUint(data, 8, binary.LittleEndian)
 	}
+}
+
+func TestReadGroupBTreeEntries_DuplicateSNODPointersDeduped(t *testing.T) {
+	sb := &core.Superblock{Version: 0, OffsetSize: 8, LengthSize: 8, Endianness: binary.LittleEndian}
+	const n, snod = 100, 4096
+	buf := make([]byte, snod+8+3*40)
+	copy(buf, "TREE")
+	binary.LittleEndian.PutUint16(buf[6:], n)
+	for i := 0; i < n; i++ { // key(8) + child(8) after the 24-byte header
+		binary.LittleEndian.PutUint64(buf[24+i*16+8:], snod)
+	}
+	copy(buf[snod:], "SNOD")
+	buf[snod+4] = 1
+	binary.LittleEndian.PutUint16(buf[snod+6:], 3)
+
+	entries, err := ReadGroupBTreeEntries(bytes.NewReader(buf), 0, sb)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
 }
