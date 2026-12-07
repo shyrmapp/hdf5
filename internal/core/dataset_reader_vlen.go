@@ -118,6 +118,10 @@ func ReadDatasetVLenBytes(r io.ReaderAt, header *ObjectHeader, sb *Superblock, m
 	// 7. Dereference global heap IDs to retrieve actual data.
 	offsetSize := int(sb.OffsetSize)
 	heapIDSize := uint64(datatype.Size) // Typically 16 bytes.
+	// Element = 4-byte length + heap address + 4-byte object index.
+	if heapIDSize < uint64(4+offsetSize+4) {
+		return nil, fmt.Errorf("vlen element size %d too small for a heap reference", heapIDSize)
+	}
 	result := make([][]byte, totalElements)
 
 	// Cache global heap collections to avoid re-reading the same collection.
@@ -149,7 +153,7 @@ func ReadDatasetVLenBytes(r io.ReaderAt, header *ObjectHeader, sb *Superblock, m
 		// Look up or read the global heap collection.
 		collection, ok := heapCache[heapRef.HeapAddress]
 		if !ok {
-			collection, err = ReadGlobalHeapCollection(r, heapRef.HeapAddress, offsetSize)
+			collection, err = ReadGlobalHeapCollection(r, heapRef.HeapAddress, int(sb.LengthSize))
 			if err != nil {
 				return nil, fmt.Errorf("failed to read global heap at 0x%X for element %d: %w",
 					heapRef.HeapAddress, i, err)

@@ -193,7 +193,7 @@ func TestParseMemberValue_AllTypes(t *testing.T) {
 			sb := &Superblock{OffsetSize: 8, LengthSize: 8, Endianness: binary.LittleEndian}
 			emptyReader := &emptyReaderAt{}
 
-			result, err := parseMemberValue(tt.data, tt.datatype, emptyReader, sb)
+			result, err := parseMemberValue(tt.data, tt.datatype, emptyReader, sb, newVlenReads(emptyReader))
 
 			if tt.wantErr {
 				require.Error(t, err)
@@ -285,7 +285,7 @@ func TestParseCompoundData_DataTruncation(t *testing.T) {
 	sb := &Superblock{OffsetSize: 8, LengthSize: 8, Endianness: binary.LittleEndian}
 	emptyReader := &emptyReaderAt{}
 
-	result, err := parseCompoundData(rawData, compoundType, 2, emptyReader, sb)
+	result, err := parseCompoundData(rawData, compoundType, 2, emptyReader, sb, newVlenReads(emptyReader))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "data truncated")
 	require.Nil(t, result)

@@ -162,6 +162,7 @@ func TestAttributeVLenStringBudget(t *testing.T) {
 		Data:       bytes.Repeat(ref, n),
 		reader:     bytes.NewReader(file),
 		offsetSize: 8,
+		lengthSize: 8,
 	}
 	err := guard(t, func() error { _, e := a.ReadValue(); return e })
 	require.ErrorContains(t, err, "budget")

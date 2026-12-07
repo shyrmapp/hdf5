@@ -39,7 +39,7 @@ func TestCompoundV1ArrayMember(t *testing.T) {
 	for i := range 4 {
 		le.PutUint32(raw[4*i:], uint32(i+1))
 	}
-	got, err := parseCompoundData(raw, ct, 1, nil, &Superblock{OffsetSize: 8})
+	got, err := parseCompoundData(raw, ct, 1, nil, &Superblock{OffsetSize: 8}, newVlenReads(nil))
 	require.NoError(t, err)
 	require.Equal(t, []interface{}{int32(1), int32(2), int32(3), int32(4)}, got[0]["m"])
 }
