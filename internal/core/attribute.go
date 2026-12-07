@@ -21,6 +21,7 @@ type Attribute struct {
 	// to resolve Global Heap references.
 	reader     io.ReaderAt
 	offsetSize int
+	lengthSize int
 }
 
 // AttributeInfoMessage represents the Attribute Info Message (0x0015).
@@ -369,7 +370,7 @@ func (a *Attribute) readVariableLengthString(data []byte, collections map[uint64
 	collection, ok := collections[ref.HeapAddress]
 	if !ok {
 		var err error
-		collection, err = ReadGlobalHeapCollection(a.reader, ref.HeapAddress, a.offsetSize)
+		collection, err = ReadGlobalHeapCollection(a.reader, ref.HeapAddress, a.lengthSize)
 		if err != nil {
 			return "", fmt.Errorf("failed to read global heap collection at 0x%X: %w", ref.HeapAddress, err)
 		}
@@ -434,6 +435,7 @@ func ParseAttributesFromMessages(r io.ReaderAt, messages []*HeaderMessage, sb *S
 		// Set reader for variable-length type resolution
 		attr.reader = r
 		attr.offsetSize = int(sb.OffsetSize)
+		attr.lengthSize = int(sb.LengthSize)
 		attributes = append(attributes, attr)
 	}
 
@@ -473,6 +475,7 @@ func readDenseAttributes(r io.ReaderAt, attrInfo *AttributeInfoMessage, sb *Supe
 		}
 		attr.reader = r
 		attr.offsetSize = int(sb.OffsetSize)
+		attr.lengthSize = int(sb.LengthSize)
 		attributes = append(attributes, attr)
 	}
 	return attributes, nil

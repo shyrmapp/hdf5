@@ -118,11 +118,11 @@ func ReadDatasetCompound(r io.ReaderAt, header *ObjectHeader, sb *Superblock, ma
 	}
 
 	// 8. Convert raw bytes to compound values.
-	return parseCompoundData(rawData, compoundType, totalElements, r, sb)
+	return parseCompoundData(rawData, compoundType, totalElements, r, sb, newVlenReads(r))
 }
 
 // parseCompoundData parses raw bytes into array of compound values.
-func parseCompoundData(rawData []byte, compoundType *CompoundType, numElements uint64, r io.ReaderAt, sb *Superblock) ([]CompoundValue, error) {
+func parseCompoundData(rawData []byte, compoundType *CompoundType, numElements uint64, r io.ReaderAt, sb *Superblock, vr *vlenReads) ([]CompoundValue, error) {
 	result := make([]CompoundValue, numElements)
 	structSize := uint64(compoundType.Size)
 
@@ -147,9 +147,9 @@ func parseCompoundData(rawData []byte, compoundType *CompoundType, numElements u
 			var memberValue interface{}
 			var err error
 			if len(member.Dims) > 0 {
-				memberValue, err = decodeArray(memberData, member.Type, member.Dims, r, sb)
+				memberValue, err = decodeArray(memberData, member.Type, member.Dims, r, sb, vr)
 			} else {
-				memberValue, err = parseMemberValue(memberData, member.Type, r, sb)
+				memberValue, err = parseMemberValue(memberData, member.Type, r, sb, vr)
 			}
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse member %s: %w", member.Name, err)
@@ -164,23 +164,52 @@ func parseCompoundData(rawData []byte, compoundType *CompoundType, numElements u
 	return result, nil
 }
 
+// vlenReads caches global heap collections and bounds the cumulative bytes a
+// compound read pulls from them (N refs to one big object must not cost N copies).
+type vlenReads struct {
+	budget *byteBudget
+	heaps  map[uint64]*GlobalHeapCollection
+}
+
+func newVlenReads(r io.ReaderAt) *vlenReads {
+	return &vlenReads{budget: newByteBudget(r), heaps: make(map[uint64]*GlobalHeapCollection)}
+}
+
 // compoundRowCost estimates the bytes one decoded row occupies: a map header
 // plus, per member, a key, an interface value and its payload. Deliberately
 // generous so a tiny struct cannot expand 100x past the caller's limit.
+// Arithmetic saturates at MaxUint64 so checkReadSize rejects an overflowing row.
 func compoundRowCost(c *CompoundType) uint64 {
 	cost := uint64(64)
+	add := func(n uint64) {
+		if cost+n < cost {
+			cost = math.MaxUint64
+		} else {
+			cost += n
+		}
+	}
 	for _, m := range c.Members {
-		cost += 80
+		add(80)
 		if m.Type.IsCompound() {
 			if nested, err := ParseCompoundType(m.Type); err == nil {
-				cost += compoundRowCost(nested)
+				add(compoundRowCost(nested))
 			}
 		}
 		n := uint64(1)
 		for _, d := range m.Dims {
-			n *= uint64(d)
+			var err error
+			if n, err = utils.SafeMultiply(n, uint64(d)); err != nil {
+				n = math.MaxUint64
+				break
+			}
 		}
-		cost += (n - 1) * 24
+		if n > 1 { // n == 0 (a zero dim) holds no elements
+			extra, err := utils.SafeMultiply(n-1, 24)
+			if err != nil {
+				extra = math.MaxUint64
+			}
+			add(extra)
+		}
 	}
 	return cost
 }
@@ -205,7 +234,7 @@ func arrayDatatype(dt *DatatypeMessage) ([]uint32, *DatatypeMessage, error) {
 
 // decodeArray decodes a row-major array member into a flat []interface{} of
 // natural-typed elements (multi-dimensional arrays are flattened).
-func decodeArray(data []byte, base *DatatypeMessage, dims []uint32, r io.ReaderAt, sb *Superblock) (interface{}, error) {
+func decodeArray(data []byte, base *DatatypeMessage, dims []uint32, r io.ReaderAt, sb *Superblock, vr *vlenReads) (interface{}, error) {
 	if base.Size == 0 {
 		return nil, errors.New("array member with zero-size base type")
 	}
@@ -219,7 +248,7 @@ func decodeArray(data []byte, base *DatatypeMessage, dims []uint32, r io.ReaderA
 	}
 	out := make([]interface{}, n)
 	for i := range out {
-		v, err := parseMemberValue(data[uint64(i)*uint64(base.Size):], base, r, sb)
+		v, err := parseMemberValue(data[uint64(i)*uint64(base.Size):], base, r, sb, vr)
 		if err != nil {
 			return nil, fmt.Errorf("array element %d: %w", i, err)
 		}
@@ -229,7 +258,7 @@ func decodeArray(data []byte, base *DatatypeMessage, dims []uint32, r io.ReaderA
 }
 
 // parseMemberValue parses a single member value based on its datatype.
-func parseMemberValue(data []byte, datatype *DatatypeMessage, r io.ReaderAt, sb *Superblock) (interface{}, error) {
+func parseMemberValue(data []byte, datatype *DatatypeMessage, r io.ReaderAt, sb *Superblock, vr *vlenReads) (interface{}, error) {
 	byteOrder := datatype.GetByteOrder()
 
 	switch {
@@ -256,7 +285,7 @@ func parseMemberValue(data []byte, datatype *DatatypeMessage, r io.ReaderAt, sb 
 		if err != nil {
 			return nil, err
 		}
-		return decodeArray(data, base, dims, r, sb)
+		return decodeArray(data, base, dims, r, sb, vr)
 
 	case datatype.IsFixedString():
 		// CVE-2025-2926 fix: Validate string size before processing.
@@ -276,7 +305,7 @@ func parseMemberValue(data []byte, datatype *DatatypeMessage, r io.ReaderAt, sb 
 	case datatype.IsVariableString():
 		// Variable-length strings are stored as global heap references.
 		// Parse the reference: heap_address (offset_size bytes) + object_index (4 bytes).
-		return readVariableString(r, data, sb)
+		return readVariableString(r, data, sb, vr)
 
 	case datatype.IsCompound():
 		// Nested compound - recursive parse.
@@ -284,7 +313,7 @@ func parseMemberValue(data []byte, datatype *DatatypeMessage, r io.ReaderAt, sb 
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse nested compound: %w", err)
 		}
-		values, err := parseCompoundData(data, nestedCompound, 1, r, sb)
+		values, err := parseCompoundData(data, nestedCompound, 1, r, sb, vr)
 		if err != nil {
 			return nil, err
 		}
@@ -331,7 +360,7 @@ func extractString(data []byte, paddingType uint8) string {
 // (heap address, offset_size bytes, then a 4-byte object index). The length
 // prefix is skipped: the true length comes from the heap object itself, and
 // reading the reference from offset 0 would fold the length into the address.
-func readVariableString(r io.ReaderAt, data []byte, sb *Superblock) (string, error) {
+func readVariableString(r io.ReaderAt, data []byte, sb *Superblock, vr *vlenReads) (string, error) {
 	offsetSize := int(sb.OffsetSize)
 
 	const lengthPrefix = 4
@@ -351,9 +380,16 @@ func readVariableString(r io.ReaderAt, data []byte, sb *Superblock) (string, err
 	}
 
 	// Read the global heap collection.
-	collection, err := ReadGlobalHeapCollection(r, ref.HeapAddress, offsetSize)
-	if err != nil {
-		return "", fmt.Errorf("failed to read global heap collection at 0x%X: %w", ref.HeapAddress, err)
+	collection, ok := vr.heaps[ref.HeapAddress]
+	if !ok {
+		collection, err = ReadGlobalHeapCollection(r, ref.HeapAddress, int(sb.LengthSize))
+		if err != nil {
+			return "", fmt.Errorf("failed to read global heap collection at 0x%X: %w", ref.HeapAddress, err)
+		}
+		if err := vr.budget.spend(collection.Size); err != nil {
+			return "", err
+		}
+		vr.heaps[ref.HeapAddress] = collection
 	}
 
 	// Get the object from the collection.
@@ -364,6 +400,9 @@ func readVariableString(r io.ReaderAt, data []byte, sb *Superblock) (string, err
 
 	// Convert object data to string.
 	// Variable-length strings are typically null-terminated.
+	if err := vr.budget.spend(uint64(len(obj.Data))); err != nil {
+		return "", err
+	}
 	str := string(obj.Data)
 
 	// Remove trailing null bytes if present.

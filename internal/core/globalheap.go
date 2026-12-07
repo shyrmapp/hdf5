@@ -41,20 +41,20 @@ type GlobalHeapReference struct {
 //   - Signature (4 bytes): "GCOL".
 //   - Version (1 byte): always 1.
 //   - Reserved (3 bytes).
-//   - Collection size (offset_size bytes).
+//   - Collection size (length_size bytes).
 //   - Then follows heap objects, each with:
 //   - Object ID (2 bytes).
 //   - Reference count (2 bytes).
 //   - Reserved (4 bytes).
-//   - Object size (offset_size bytes).
+//   - Object size (length_size bytes).
 //   - Object data (size bytes, aligned to 8-byte boundary).
-func ReadGlobalHeapCollection(r io.ReaderAt, address uint64, offsetSize int) (*GlobalHeapCollection, error) {
-	if offsetSize != 4 && offsetSize != 8 {
-		return nil, fmt.Errorf("invalid offset size: %d (must be 4 or 8)", offsetSize)
+func ReadGlobalHeapCollection(r io.ReaderAt, address uint64, lengthSize int) (*GlobalHeapCollection, error) {
+	if lengthSize != 4 && lengthSize != 8 {
+		return nil, fmt.Errorf("invalid length size: %d (must be 4 or 8)", lengthSize)
 	}
 
 	// Read collection header.
-	headerSize := 4 + 1 + 3 + offsetSize // signature + version + reserved + size.
+	headerSize := 4 + 1 + 3 + lengthSize // signature + version + reserved + size.
 	headerBuf := make([]byte, headerSize)
 	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
 	if _, err := r.ReadAt(headerBuf, int64(address)); err != nil {
@@ -74,7 +74,7 @@ func ReadGlobalHeapCollection(r io.ReaderAt, address uint64, offsetSize int) (*G
 
 	// Parse collection size.
 	var collectionSize uint64
-	if offsetSize == 8 {
+	if lengthSize == 8 {
 		collectionSize = binary.LittleEndian.Uint64(headerBuf[8:16])
 	} else {
 		collectionSize = uint64(binary.LittleEndian.Uint32(headerBuf[8:12]))
@@ -111,8 +111,8 @@ func ReadGlobalHeapCollection(r io.ReaderAt, address uint64, offsetSize int) (*G
 	}
 
 	for offset < len(collectionData) {
-		// Need at least object header: ID(2) + nrefs(2) + reserved(4) + size(offsetSize).
-		objHeaderSize := 2 + 2 + 4 + offsetSize
+		// Need at least object header: ID(2) + nrefs(2) + reserved(4) + size(lengthSize).
+		objHeaderSize := 2 + 2 + 4 + lengthSize
 		if offset+objHeaderSize > len(collectionData) {
 			break
 		}
@@ -123,24 +123,15 @@ func ReadGlobalHeapCollection(r io.ReaderAt, address uint64, offsetSize int) (*G
 		// Skip reserved (4 bytes).
 
 		var objSize uint64
-		if offsetSize == 8 {
+		if lengthSize == 8 {
 			objSize = binary.LittleEndian.Uint64(collectionData[offset+8 : offset+16])
 		} else {
 			objSize = uint64(binary.LittleEndian.Uint32(collectionData[offset+8 : offset+12]))
 		}
 
-		// Object ID 0 is the free space object, skip it.
+		// Object ID 0 is the free space object; it always ends the collection.
 		if objID == 0 {
-			// Free space - nothing follows it that we can parse once it
-			// claims more than the collection holds.
-			remaining := uint64(len(collectionData) - offset - objHeaderSize) //nolint:gosec // G115: value bounded by the enclosing length checks
-			if objSize > remaining {
-				break
-			}
-			//nolint:gosec // G115: objSize <= remaining <= len(collectionData)
-			offset += objHeaderSize + int(objSize)
-			offset = (offset + 7) &^ 7
-			continue
+			break
 		}
 
 		// Read object data.
