@@ -444,6 +444,13 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 }
 
 func loadTraditionalGroup(file *File, address uint64) (*Group, error) {
+	// Hard-link cycle: this SNOD is already being loaded further up the stack.
+	if file.loadingGroups[address] {
+		return &Group{file: file, name: "/"}, nil
+	}
+	file.loadingGroups[address] = true
+	defer delete(file.loadingGroups, address)
+
 	// Parse the Symbol Table Node (SNOD).
 	node, err := structures.ParseSymbolTableNode(file.reader, address, file.sb)
 	if err != nil {
@@ -730,7 +737,14 @@ func loadObject(file *File, address uint64, name string) (Object, error) {
 				linkName, err := heap.GetString(entry.LinkNameOffset)
 				if err == nil && linkName == name {
 					// This is a redirect node - load the target object directly.
-					return loadObject(file, entry.ObjectAddress, name)
+					// A redirect chain that returns to a SNOD on the path never ends.
+					if file.loadingGroups[address] {
+						return nil, fmt.Errorf("SNOD redirect cycle at 0x%x", address)
+					}
+					file.loadingGroups[address] = true
+					obj, err := loadObject(file, entry.ObjectAddress, name)
+					delete(file.loadingGroups, address)
+					return obj, err
 				}
 			}
 		}
