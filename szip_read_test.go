@@ -19,7 +19,7 @@ func TestReadSZIPDataset(t *testing.T) {
 	ds, ok := obj.(*Dataset)
 	require.True(t, ok, "/dset_szip is not a dataset")
 
-	data, err := ds.Read()
+	data, err := Read[float64](ds)
 	require.NoError(t, err)
 	require.Len(t, data, 800)
 	for i, v := range data {

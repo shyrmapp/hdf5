@@ -28,7 +28,7 @@ func TestReadLimitRejectsOversizedDataset(t *testing.T) {
 	ds, ok := obj.(*Dataset)
 	require.True(t, ok)
 
-	_, err = ds.Read()
+	_, err = Read[float64](ds)
 	require.Error(t, err, "a 6KiB file must not be able to allocate 34GiB")
 
 	// The message has to tell the caller what to do instead.
@@ -47,7 +47,7 @@ func TestWithMaxReadBytesRaisesLimit(t *testing.T) {
 	obj, err := f.Resolve("/dset4gb")
 	require.NoError(t, err)
 
-	_, err = obj.(*Dataset).Read()
+	_, err = Read[float64](obj.(*Dataset))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "4294967296 byte limit",
 		"the raised limit should appear in the error, not the default")
@@ -66,7 +66,7 @@ func TestReadLimitAllowsNormalDatasets(t *testing.T) {
 		if !ok {
 			return
 		}
-		if vals, err := ds.Read(); err == nil {
+		if vals, err := Read[float64](ds); err == nil {
 			read += len(vals)
 		}
 	})
@@ -83,7 +83,7 @@ func TestDefaultReadLimitIsOneGiB(t *testing.T) {
 	defer f.Close()
 
 	obj, _ := f.Resolve("/dset4gb")
-	_, err = obj.(*Dataset).Read()
+	_, err = Read[float64](obj.(*Dataset))
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "1073741824 byte limit"),
 		"default limit should be reported as 1 GiB, got: %v", err)

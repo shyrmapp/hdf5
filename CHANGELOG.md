@@ -11,6 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v0.21.0] - 2026-12-07
+
+### Changed
+
+- **Breaking:** reads are typed. `hdf5.Read[T](ds)` and
+  `hdf5.ReadSlice[T](ds, start, count)` return `[]T` for any Go numeric type
+  the stored type converts to exactly (same-kind widening, unsigned into a
+  wider signed type, integers into a float whose mantissa holds them).
+  Anything else errors, so a producer that widens its type fails loudly
+  instead of being truncated. int64/uint64 no longer read as float64. The read
+  limit is charged with `sizeof(T)` per element instead of 8: reading uint8 as
+  uint8 allocates one eighth of what float64 did.
+
+### Removed
+
+- `Dataset.Read()` and `Dataset.ReadSlice()` (both returned float64).
+- `Dataset.ReadHyperslab`, `HyperslabSelection` (stride/block selection) and
+  `Dataset.ChunkIterator`. `Dataset.ChunkDims` stays.
+
+---
+
 ## [v0.20.0] - 2026-12-07
 
 ### Removed

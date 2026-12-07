@@ -55,20 +55,20 @@ func TestFillValues(t *testing.T) {
 		for _, c := range cases {
 			t.Run(file+"/"+c.name, func(t *testing.T) {
 				ds := openDS(t, file, c.name)
-				got, err := ds.Read()
+				got, err := Read[float64](ds)
 				require.NoError(t, err)
 				require.Equal(t, c.want, got)
 
 				n := uint64(len(c.want))
 				if n == 16 {
-					s, err := ds.ReadSlice([]uint64{0, 0}, []uint64{4, 4})
+					s, err := ReadSlice[float64](ds, []uint64{0, 0}, []uint64{4, 4})
 					require.NoError(t, err)
 					require.Equal(t, c.want, s)
-					s, err = ds.ReadSlice([]uint64{1, 1}, []uint64{3, 3})
+					s, err = ReadSlice[float64](ds, []uint64{1, 1}, []uint64{3, 3})
 					require.NoError(t, err)
 					require.Equal(t, []float64{c.want[5], c.want[6], c.want[7], c.want[9], c.want[10], c.want[11], c.want[13], c.want[14], c.want[15]}, s)
 				} else {
-					s, err := ds.ReadSlice([]uint64{1}, []uint64{n - 1})
+					s, err := ReadSlice[float64](ds, []uint64{1}, []uint64{n - 1})
 					require.NoError(t, err)
 					require.Equal(t, c.want[1:], s)
 				}
@@ -77,53 +77,39 @@ func TestFillValues(t *testing.T) {
 	}
 }
 
-func TestEmptyUnlimitedChunkIterator(t *testing.T) {
+func TestEmptyUnlimitedRead(t *testing.T) {
 	for _, file := range []string{fillV3, fillLatest} {
-		ds := openDS(t, file, "empty_unlim")
-		it, err := ds.ChunkIterator()
-		require.NoError(t, err)
-		require.False(t, it.Next())
-		require.NoError(t, it.Err())
-		got, err := ds.Read()
+		got, err := Read[float64](openDS(t, file, "empty_unlim"))
 		require.NoError(t, err)
 		require.Empty(t, got)
 	}
-	// Unwritten chunked datasets have no chunks to iterate either.
-	it, err := openDS(t, fillV3, "unwritten_chunked").ChunkIterator()
-	require.NoError(t, err)
-	require.Zero(t, it.Total())
 }
 
 func TestFillValueHelperEncodings(t *testing.T) {
 	// ReadSlice on the partial dataset exercises layout v3 + B-tree; the
 	// message variants are covered in internal/core.
 	ds := openDS(t, fillV3, "partial")
-	got, err := ds.ReadSlice([]uint64{2, 2}, []uint64{2, 2})
+	got, err := ReadSlice[float64](ds, []uint64{2, 2}, []uint64{2, 2})
 	require.NoError(t, err)
 	require.Equal(t, full(4, -999), got)
 }
 
-// TestSliceMatchesRead compares ReadSlice/ReadHyperslab with a naive
-// reference built from Read() (value == linear index) for contiguous and
-// chunked layouts, rank 1-3, with stride and block.
+// TestSliceMatchesRead compares ReadSlice with a naive reference built from
+// Read() (value == linear index) for contiguous and chunked layouts, rank 1-3.
 func TestSliceMatchesRead(t *testing.T) {
 	shapes := map[string][]uint64{"1d": {30}, "2d": {5, 6}, "3d": {4, 5, 6}}
 	for _, layout := range []string{"contig", "chunk"} {
 		for rank, dims := range shapes {
 			name := layout + rank
 			ds := openDS(t, fillV3, name)
-			all, err := ds.Read()
+			all, err := Read[float64](ds)
 			require.NoError(t, err)
 
 			for _, sel := range selectionsFor(dims) {
-				if !inBounds(sel, dims) {
-					continue
-				}
 				t.Run(fmt.Sprintf("%s/%v", name, sel), func(t *testing.T) {
-					s := sel
-					got, err := ds.ReadHyperslab(&s)
+					got, err := ReadSlice[float64](ds, sel.Start, sel.Count)
 					require.NoError(t, err)
-					require.Equal(t, naive(all, dims, s), got)
+					require.Equal(t, naive(all, dims, sel), got)
 				})
 			}
 		}
@@ -131,24 +117,10 @@ func TestSliceMatchesRead(t *testing.T) {
 
 	// The cases from the bug report.
 	ds := openDS(t, fillV3, "contig3d")
-	got, err := ds.ReadSlice([]uint64{0, 1, 0}, []uint64{2, 2, 6})
+	got, err := ReadSlice[float64](ds, []uint64{0, 1, 0}, []uint64{2, 2, 6})
 	require.NoError(t, err)
 	want := append(seq(6, 18), seq(36, 48)...)
 	require.Equal(t, want, got)
-
-	got, err = openDS(t, fillV3, "contig1d").ReadHyperslab(&HyperslabSelection{
-		Start: []uint64{14}, Count: []uint64{5}, Stride: []uint64{2}})
-	require.NoError(t, err)
-	require.Equal(t, []float64{14, 16, 18, 20, 22}, got)
-}
-
-func inBounds(s HyperslabSelection, dims []uint64) bool {
-	for i, d := range dims {
-		if s.Start[i]+(s.Count[i]-1)*s.Stride[i]+s.Block[i] > d {
-			return false
-		}
-	}
-	return true
 }
 
 func seq(lo, hi int) []float64 {
@@ -159,22 +131,13 @@ func seq(lo, hi int) []float64 {
 	return out
 }
 
-// selectionsFor generates a spread of selections for dims, including full
-// rows, partial rows, strides and blocks in each dimension.
-func selectionsFor(dims []uint64) []HyperslabSelection {
+// selectionsFor generates a spread of selections for dims: full, full rows
+// and partial rows in each dimension.
+func selectionsFor(dims []uint64) []hyperslabSelection {
 	n := len(dims)
-	mk := func(start, count, stride, block uint64) (s, c, st, b []uint64) {
-		for i := 0; i < n; i++ {
-			s = append(s, start)
-			c = append(c, count)
-			st = append(st, stride)
-			b = append(b, block)
-		}
-		return
-	}
-	var out []HyperslabSelection
+	var out []hyperslabSelection
 	add := func(s, c, st, b []uint64) {
-		out = append(out, HyperslabSelection{Start: s, Count: c, Stride: st, Block: b})
+		out = append(out, hyperslabSelection{Start: s, Count: c, Stride: st, Block: b})
 	}
 	// Full dataset, then each leading-dimension variation.
 	full := make([]uint64, n)
@@ -201,24 +164,11 @@ func selectionsFor(dims []uint64) []HyperslabSelection {
 		s[d], c[d] = 1, 2
 		add(s, c, ones, ones)
 	}
-	// Uniform strided and blocked selections.
-	s, cc, sr, b := mk(0, 2, 2, 1)
-	add(s, cc, sr, b)
-	s, cc, sr, b = mk(1, 2, 3, 2)
-	add(s, cc, sr, b)
-	s, cc, sr, b = mk(0, 2, 3, 2)
-	add(s, cc, sr, b)
-	// Stride in the last dimension only.
-	s = append([]uint64(nil), zero...)
-	cc = append([]uint64(nil), full...)
-	sr = append([]uint64(nil), ones...)
-	cc[n-1], sr[n-1] = 2, 3
-	add(s, cc, sr, ones)
 	return out
 }
 
 // naive builds the expected selection from the full row-major data.
-func naive(all []float64, dims []uint64, s HyperslabSelection) []float64 {
+func naive(all []float64, dims []uint64, s hyperslabSelection) []float64 {
 	coords := make([][]uint64, len(dims))
 	for i := range dims {
 		for c := uint64(0); c < s.Count[i]; c++ {
@@ -250,18 +200,9 @@ func TestReadSliceOverflow(t *testing.T) {
 	for _, name := range []string{"contig1d", "chunk1d"} {
 		ds := openDS(t, fillV3, name)
 		require.NotPanics(t, func() {
-			_, err := ds.ReadSlice([]uint64{math.MaxUint64 - 1}, []uint64{4})
+			_, err := ReadSlice[float64](ds, []uint64{math.MaxUint64 - 1}, []uint64{4})
 			require.Error(t, err)
-			_, err = ds.ReadSlice([]uint64{2}, []uint64{math.MaxUint64})
-			require.Error(t, err)
-			_, err = ds.ReadHyperslab(&HyperslabSelection{
-				Start: []uint64{math.MaxUint64 - 1}, Count: []uint64{4}, Stride: []uint64{2}, Block: []uint64{math.MaxUint64}})
-			require.Error(t, err)
-			_, err = ds.ReadHyperslab(&HyperslabSelection{
-				Start: []uint64{math.MaxUint64 - 1}, Count: []uint64{2}})
-			require.Error(t, err)
-			_, err = ds.ReadHyperslab(&HyperslabSelection{
-				Start: []uint64{0}, Count: []uint64{2}, Block: []uint64{math.MaxUint64}})
+			_, err = ReadSlice[float64](ds, []uint64{2}, []uint64{math.MaxUint64})
 			require.Error(t, err)
 		})
 	}
@@ -290,7 +231,7 @@ func TestReadLimitBeforeAllocation(t *testing.T) {
 		ds := openDS(t, path, name, WithMaxReadBytes(1<<20))
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		_, err := ds.ReadSlice([]uint64{0}, []uint64{1 << 32})
+		_, err := ReadSlice[float64](ds, []uint64{0}, []uint64{1 << 32})
 		runtime.ReadMemStats(&after)
 		require.Error(t, err, name)
 		require.Contains(t, err.Error(), "limit")

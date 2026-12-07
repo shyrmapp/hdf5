@@ -16,7 +16,7 @@ func TestReadFletcher32ThenDeflate(t *testing.T) {
 	require.NoError(t, err)
 	ds, ok := obj.(*Dataset)
 	require.True(t, ok)
-	data, err := ds.Read()
+	data, err := Read[float64](ds)
 	require.NoError(t, err)
 	require.Len(t, data, 6)
 }

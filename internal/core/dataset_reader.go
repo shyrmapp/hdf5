@@ -9,19 +9,6 @@ import (
 	"github.com/shyrmapp/hdf5/internal/utils"
 )
 
-// ReadDatasetFloat64 reads a dataset and returns values as float64 array.
-// This is the main entry point for reading numerical datasets.
-func ReadDatasetFloat64(r io.ReaderAt, header *ObjectHeader, sb *Superblock, maxBytes uint64) ([]float64, error) {
-	rawData, datatype, totalElements, err := readDatasetRaw(r, header, sb, maxBytes)
-	if err != nil {
-		return nil, err
-	}
-	if totalElements == 0 {
-		return []float64{}, nil
-	}
-	return convertToFloat64(rawData, datatype, totalElements, maxBytes)
-}
-
 // ReadDatasetComplex reads a complex-number dataset (datatype class 11,
 // introduced in HDF5 2.0) and returns values as complex128. Both
 // complex128 (16-byte, float64 parts) and complex64 (8-byte, float32
@@ -167,138 +154,6 @@ func readDatasetRaw(r io.ReaderAt, header *ObjectHeader, sb *Superblock, maxByte
 	}
 
 	return rawData, datatype, totalElements, nil
-}
-
-// ConvertToFloat64 converts raw element bytes to a float64 slice based on
-// the datatype. Exported so the hyperslab reader shares the exact same
-// datatype coverage as the whole-dataset Read() path (notably fixed-point
-// integers of every width/sign — int16, uint8, …), instead of maintaining
-// a second, narrower converter that silently rejected those types.
-func ConvertToFloat64(rawData []byte, datatype *DatatypeMessage, numElements, maxBytes uint64) ([]float64, error) {
-	return convertToFloat64(rawData, datatype, numElements, maxBytes)
-}
-
-// convertToFloat64 converts raw bytes to float64 array based on datatype.
-func convertToFloat64(rawData []byte, datatype *DatatypeMessage, numElements, maxBytes uint64) ([]float64, error) {
-	if err := checkReadSize(numElements, 8, maxBytes, "dataset"); err != nil {
-		return nil, err
-	}
-	result := make([]float64, numElements)
-	byteOrder := datatype.GetByteOrder()
-
-	switch {
-	case datatype.IsFloat64():
-		// IEEE 754 double precision (64-bit).
-		for i := uint64(0); i < numElements; i++ {
-			offset := i * 8
-			if offset+8 > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (float64)")
-			}
-
-			bits := byteOrder.Uint64(rawData[offset : offset+8])
-			result[i] = math.Float64frombits(bits)
-		}
-
-	case datatype.IsFloat32():
-		// IEEE 754 single precision (32-bit).
-		for i := uint64(0); i < numElements; i++ {
-			offset := i * 4
-			if offset+4 > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (float32)")
-			}
-
-			bits := byteOrder.Uint32(rawData[offset : offset+4])
-			result[i] = float64(math.Float32frombits(bits))
-		}
-
-	case datatype.IsFloat16():
-		// IEEE 754 half precision (16-bit), H5T_IEEE_F16LE/BE.
-		for i := uint64(0); i < numElements; i++ {
-			offset := i * 2
-			if offset+2 > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (float16)")
-			}
-
-			result[i] = float16ToFloat64(byteOrder.Uint16(rawData[offset : offset+2]))
-		}
-
-	case datatype.IsFixedPoint():
-		// Fixed-point integer of any width (1/2/4/8 bytes), signed or
-		// unsigned. The HDF5 spec encodes width in datatype.Size and
-		// signedness in bit 3 of ClassBitField. The branching is on
-		// Size first because the byte read is the same regardless of
-		// signedness; signedness only changes the reinterpretation.
-		signed := datatype.IsSignedFixedPoint()
-		switch datatype.Size {
-		case 1:
-			if numElements > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (1-byte int)")
-			}
-			if signed {
-				for i := uint64(0); i < numElements; i++ {
-					//nolint:gosec // G115: spec-mandated uint8→int8 reinterpretation
-					result[i] = float64(int8(rawData[i]))
-				}
-			} else {
-				for i := uint64(0); i < numElements; i++ {
-					result[i] = float64(rawData[i])
-				}
-			}
-		case 2:
-			if numElements*2 > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (2-byte int)")
-			}
-			if signed {
-				for i := uint64(0); i < numElements; i++ {
-					//nolint:gosec // G115: spec-mandated uint16→int16 reinterpretation
-					result[i] = float64(int16(byteOrder.Uint16(rawData[i*2 : i*2+2])))
-				}
-			} else {
-				for i := uint64(0); i < numElements; i++ {
-					result[i] = float64(byteOrder.Uint16(rawData[i*2 : i*2+2]))
-				}
-			}
-		case 4:
-			if numElements*4 > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (4-byte int)")
-			}
-			if signed {
-				for i := uint64(0); i < numElements; i++ {
-					//nolint:gosec // G115: spec-mandated uint32→int32 reinterpretation
-					result[i] = float64(int32(byteOrder.Uint32(rawData[i*4 : i*4+4])))
-				}
-			} else {
-				for i := uint64(0); i < numElements; i++ {
-					result[i] = float64(byteOrder.Uint32(rawData[i*4 : i*4+4]))
-				}
-			}
-		case 8:
-			if numElements*8 > uint64(len(rawData)) {
-				return nil, errors.New("data truncated (8-byte int)")
-			}
-			if signed {
-				for i := uint64(0); i < numElements; i++ {
-					//nolint:gosec // G115: spec-mandated uint64→int64 reinterpretation
-					result[i] = float64(int64(byteOrder.Uint64(rawData[i*8 : i*8+8])))
-				}
-			} else {
-				for i := uint64(0); i < numElements; i++ {
-					// uint64 above 2^53 loses precision in float64; this
-					// matches the existing int64 path's behavior and is
-					// what the public Read API (returning []float64) can
-					// represent.
-					result[i] = float64(byteOrder.Uint64(rawData[i*8 : i*8+8]))
-				}
-			}
-		default:
-			return nil, fmt.Errorf("unsupported fixed-point width %d bytes", datatype.Size)
-		}
-
-	default:
-		return nil, fmt.Errorf("unsupported datatype for conversion to float64: %s", datatype)
-	}
-
-	return result, nil
 }
 
 // ReadDatasetInfo returns dataset metadata without reading actual data.
@@ -751,7 +606,7 @@ func checkReadSize(numElements, bytesPerElement, maxBytes uint64, what string) e
 	if total > maxBytes {
 		return fmt.Errorf(
 			"%s needs %d bytes, over the %d byte limit; read it in pieces with "+
-				"ReadSlice or ChunkIterator, or raise the limit with WithMaxReadBytes",
+				"ReadSlice, or raise the limit with WithMaxReadBytes",
 			what, total, maxBytes)
 	}
 	return nil

@@ -31,12 +31,11 @@ func FuzzRead(f *testing.F) {
 		file.Walk(func(_ string, obj Object) {
 			switch v := obj.(type) {
 			case *Dataset:
-				_, _ = v.Read()
+				_, _ = Read[float64](v)
 				_, _ = v.ReadStrings()
 				_, _ = v.ReadCompound()
 				_, _ = v.ReadVLenBytes()
 				fuzzSlice(file, v)
-				fuzzChunks(v)
 				fuzzAttrs(v.Attributes())
 			case *Group:
 				fuzzAttrs(v.Attributes())
@@ -64,19 +63,8 @@ func fuzzSlice(file *File, d *Dataset) {
 		for i, dim := range ds.Dimensions {
 			count[i] = min(dim, 2)
 		}
-		_, _ = d.ReadSlice(start, count)
+		_, _ = ReadSlice[float64](d, start, count)
 		return
-	}
-}
-
-// fuzzChunks pulls the first few chunks through the chunk iterator.
-func fuzzChunks(d *Dataset) {
-	it, err := d.ChunkIterator()
-	if err != nil {
-		return
-	}
-	for i := 0; i < 3 && it.Next(); i++ {
-		_, _ = it.Chunk()
 	}
 }
 

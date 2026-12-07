@@ -77,11 +77,9 @@ func TestHostileChunkDims(t *testing.T) {
 		t.Run(label, func(t *testing.T) {
 			ds := openDS(t, patchedCopy(t, c.data), c.name)
 			require.NotPanics(t, func() {
-				_, err := ds.Read()
+				_, err := Read[float64](ds)
 				require.Error(t, err)
-				_, err = ds.ReadSlice(c.sel[0], c.sel[1])
-				require.Error(t, err)
-				_, err = ds.ChunkIterator()
+				_, err = ReadSlice[float64](ds, c.sel[0], c.sel[1])
 				require.Error(t, err)
 			})
 		})
@@ -99,8 +97,8 @@ func floatType() *core.DatatypeMessage {
 	return &core.DatatypeMessage{Class: core.DatatypeFloat, Size: 8}
 }
 
-func fullSel(n uint64) *HyperslabSelection {
-	return &HyperslabSelection{Start: []uint64{0}, Count: []uint64{n}, Stride: []uint64{1}, Block: []uint64{1}}
+func fullSel(n uint64) *hyperslabSelection {
+	return &hyperslabSelection{Start: []uint64{0}, Count: []uint64{n}, Stride: []uint64{1}, Block: []uint64{1}}
 }
 
 // TestImplicitIndexZeroElementSize is a ~100-byte file whose implicit chunk
@@ -139,18 +137,17 @@ func TestSparseSliceNoCoordinateGrid(t *testing.T) {
 		ChunkSize: []uint64{1, 8}, ChunkIndexType: core.ChunkIndexSingle,
 	}
 	ds := blobDataset(blob, 32<<20)
-	var out interface{}
+	var out []byte
 	var err error
 	got := allocated(func() {
 		out, err = ds.readHyperslabChunked(fullSel(n), floatType(), &core.DataspaceMessage{Dimensions: []uint64{n}}, layout, nil, nil)
 	})
 	require.NoError(t, err)
-	vals := out.([]float64)
-	require.Len(t, vals, n)
-	require.Equal(t, 42.0, vals[0])
-	require.Equal(t, 0.0, vals[n-1])
-	// Output buffer + float64 result = 64 MiB; the coordinate grid added 250+.
-	require.Less(t, got, uint64(100<<20))
+	require.Len(t, out, n*8)
+	require.Equal(t, 42.0, math.Float64frombits(binary.LittleEndian.Uint64(out)))
+	require.Equal(t, uint64(0), binary.LittleEndian.Uint64(out[len(out)-8:]))
+	// The 32 MiB raw output buffer; the coordinate grid added 250+ MiB.
+	require.Less(t, got, uint64(50<<20))
 }
 
 func zlibBytes(t *testing.T, raw []byte) []byte {
@@ -197,12 +194,12 @@ func TestPartialChunksStoredUnfiltered(t *testing.T) {
 	for _, name := range []string{"partial_shuffle_deflate", "partial_shuffle"} {
 		t.Run(name, func(t *testing.T) {
 			ds := openDS(t, chunksCases, name)
-			all, err := ds.Read()
+			all, err := Read[float64](ds)
 			require.NoError(t, err)
 			require.Equal(t, seq(0, 10), all)
 
 			for _, s := range [][2]uint64{{8, 2}, {0, 10}, {5, 5}} {
-				got, err := ds.ReadSlice([]uint64{s[0]}, []uint64{s[1]})
+				got, err := ReadSlice[float64](ds, []uint64{s[0]}, []uint64{s[1]})
 				require.NoError(t, err, s)
 				require.Equal(t, seq(int(s[0]), int(s[0]+s[1])), got, s)
 			}
@@ -228,7 +225,7 @@ func TestFletcher32Verified(t *testing.T) {
 
 	want := map[string][]float64{"fletcher32": seq(1, 9), "fletcher32_odd": seq(1, 8)}
 	for name, vals := range want {
-		got, err := openDS(t, chunksCases, name).Read()
+		got, err := Read[float64](openDS(t, chunksCases, name))
 		require.NoError(t, err, name)
 		require.Equal(t, vals, got, name)
 	}
@@ -243,9 +240,9 @@ func TestFletcher32Verified(t *testing.T) {
 			data[fletcherPayload(t, data, payload)+3] ^= 0x10
 			ds := openDS(t, patchedCopy(t, data), name)
 
-			_, err := ds.Read()
+			_, err := Read[float64](ds)
 			require.ErrorContains(t, err, "fletcher32")
-			_, err = ds.ReadSlice([]uint64{0}, []uint64{uint64(len(want[name]))})
+			_, err = ReadSlice[float64](ds, []uint64{0}, []uint64{uint64(len(want[name]))})
 			require.ErrorContains(t, err, "fletcher32")
 		})
 	}

@@ -66,8 +66,8 @@ Other defenses:
   decompression rather than buffered. This bounds compression bombs by the
   file's own declared geometry rather than by a guessed ratio.
 - Whole-dataset reads size-checked before allocating, against the memory the
-  call would need rather than the bytes on disk (reading int8 through `Read()`
-  yields float64, 8x wider). Go reports allocation failure as an unrecoverable
+  call would need rather than the bytes on disk (reading int8 as float64 is 8x
+  wider). Go reports allocation failure as an unrecoverable
   `fatal error: runtime: out of memory`, so this cannot be left to fail late
   the way it can in C, Java or Python.
 - Contiguous datasets additionally validated against actual file length: a
@@ -132,7 +132,7 @@ if !ok {
     return errors.New("/data is not a dataset")
 }
 
-values, err := ds.Read()
+values, err := hdf5.Read[float32](ds) // errors unless the stored type fits float32 exactly
 if err != nil {
     return fmt.Errorf("read failed: %w", err)
 }

@@ -54,8 +54,9 @@ func main() {
 - Superblocks v0/v2/v3, object headers v1/v2, traditional and dense groups
 - All layouts: compact, contiguous, chunked (v1 B-tree and v4/v5 chunk
   indexes: single chunk, implicit, fixed/extensible array, v2 B-tree)
-- Hyperslab selection (stride/block, reads only needed chunks) and a
-  memory-efficient `ChunkIterator`
+- Typed reads: `hdf5.Read[T]` and `hdf5.ReadSlice[T]` (rectangular block,
+  reads only the chunks it touches) into any Go numeric type the on-disk
+  type converts to without loss
 - Datatypes: fixed-point (every width + sign), float16/32/64, complex
   (HDF5 2.0 class 11), fixed and variable-length strings, compounds,
   arrays, enums, references, opaque
@@ -85,7 +86,7 @@ against. The default is 1 GiB.
 Size the limit from the largest dataset you expect, not from the machine's RAM:
 a limit derived from available memory makes the same file succeed on one host
 and fail on another. For data legitimately larger than the limit, `ReadSlice`
-and `ChunkIterator` read in pieces and are bounded per piece.
+reads in pieces and is bounded per piece.
 
 See [SECURITY.md](SECURITY.md) for the full threat model and known gaps.
 

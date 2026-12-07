@@ -10,24 +10,24 @@ import (
 // the bytes the selection spans are read: one ReadAt when the selection is a
 // single linear run, otherwise one ReadAt per innermost row.
 func (d *Dataset) readHyperslabContiguous(
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	datatype *core.DatatypeMessage,
 	dataspace *core.DataspaceMessage,
 	layout *core.DataLayoutMessage,
 	fill []byte,
-) (interface{}, error) {
+) ([]byte, error) {
 	es := uint64(datatype.Size)
 	dims := dataspace.Dimensions
 	n := calculateHyperslabOutputSize(selection)
 	if n == 0 {
-		return []float64{}, nil
+		return []byte{}, nil
 	}
 	out := make([]byte, n*es)
 
 	// Storage never allocated: every element is the fill value.
 	if core.IsUndefinedAddress(layout.DataAddress, d.file.sb.OffsetSize) {
 		core.FillBuffer(out, fill)
-		return core.ConvertToFloat64(out, datatype, n, d.file.maxReadBytes)
+		return out, nil
 	}
 
 	if isLinearRun(selection, dims) {
@@ -36,7 +36,7 @@ func (d *Dataset) readHyperslabContiguous(
 		if _, err := d.file.reader.ReadAt(out, int64(off)); err != nil {
 			return nil, fmt.Errorf("failed to read contiguous data: %w", err)
 		}
-		return core.ConvertToFloat64(out, datatype, n, d.file.maxReadBytes)
+		return out, nil
 	}
 
 	// General case: per-dimension selected coordinates; one read per row of
@@ -80,7 +80,7 @@ func (d *Dataset) readHyperslabContiguous(
 			break
 		}
 	}
-	return core.ConvertToFloat64(out, datatype, n, d.file.maxReadBytes)
+	return out, nil
 }
 
 // readContiguousRow gathers the selected columns cols of the row starting at
@@ -108,7 +108,7 @@ func (d *Dataset) readContiguousRow(out, span []byte, off, lo, es uint64, cols [
 
 // selectedCoords lists the coordinates selected in dimension i, in output
 // order: Count blocks of Block consecutive coordinates, Stride apart.
-func selectedCoords(sel *HyperslabSelection, i int) []uint64 {
+func selectedCoords(sel *hyperslabSelection, i int) []uint64 {
 	out := make([]uint64, 0, sel.Count[i]*sel.Block[i])
 	for c := uint64(0); c < sel.Count[i]; c++ {
 		for b := uint64(0); b < sel.Block[i]; b++ {
@@ -122,7 +122,7 @@ func selectedCoords(sel *HyperslabSelection, i int) []uint64 {
 // elements in row-major order: leading dimensions select a single index, the
 // first dimension selecting more is a plain range, and every later dimension
 // is selected whole.
-func isLinearRun(sel *HyperslabSelection, dims []uint64) bool {
+func isLinearRun(sel *hyperslabSelection, dims []uint64) bool {
 	// plainRange: the dimension's selected coordinates are consecutive.
 	plainRange := func(i int) bool {
 		return sel.Count[i] == 1 || sel.Stride[i] == sel.Block[i]

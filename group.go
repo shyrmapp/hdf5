@@ -99,20 +99,6 @@ func (d *Dataset) ReadAttribute(name string) (interface{}, error) {
 	return nil, fmt.Errorf("attribute %q not found", name)
 }
 
-// Read reads the dataset values and returns them as float64 array.
-// Currently supports float64, float32, int32, int64 datatypes.
-// All values are converted to float64 for convenience.
-func (d *Dataset) Read() ([]float64, error) {
-	// Read object header for this dataset.
-	header, err := core.ReadObjectHeader(d.file.reader, d.address, d.file.sb)
-	if err != nil {
-		return nil, err
-	}
-
-	// Use the dataset reader to get values.
-	return core.ReadDatasetFloat64(d.file.reader, header, d.file.sb, d.file.maxReadBytes)
-}
-
 // ReadComplex reads a complex-number dataset (HDF5 2.0 datatype class 11)
 // and returns values as complex128. Both complex128 (float64 parts) and
 // complex64 (float32 parts) storage are supported.

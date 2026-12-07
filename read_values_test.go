@@ -1,10 +1,8 @@
 package hdf5
 
 import (
-	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/shyrmapp/hdf5/internal/core"
 	"github.com/stretchr/testify/require"
@@ -58,16 +56,9 @@ func floats(n int, fn func(i int) float64) []float64 {
 
 func slice(t *testing.T, ds *Dataset, start, count []uint64) []float64 {
 	t.Helper()
-	v, err := ds.ReadSlice(start, count)
+	v, err := ReadSlice[float64](ds, start, count)
 	require.NoError(t, err)
-	return v.([]float64)
-}
-
-func hyperslab(t *testing.T, ds *Dataset, sel HyperslabSelection) []float64 {
-	t.Helper()
-	v, err := ds.ReadHyperslab(&sel)
-	require.NoError(t, err)
-	return v.([]float64)
+	return v
 }
 
 func TestReadValues_Slices(t *testing.T) {
@@ -86,32 +77,15 @@ func TestReadValues_Slices(t *testing.T) {
 		require.Equal(t, block(50, 25, 1, 50), slice(t, d2, []uint64{50, 25}, []uint64{1, 50}))
 		require.Equal(t, block(10, 75, 10, 1), slice(t, d2, []uint64{10, 75}, []uint64{10, 1}))
 
-		strided := func(r0, c0, rows, cols, sr, sc int) []float64 {
-			return floats(rows*cols, func(i int) float64 { return at(r0+sr*(i/cols), c0+sc*(i%cols)) })
-		}
-		require.Equal(t, strided(0, 0, 25, 25, 2, 2), hyperslab(t, d2, HyperslabSelection{
-			Start: []uint64{0, 0}, Count: []uint64{25, 25}, Stride: []uint64{2, 2}}))
-		require.Equal(t, strided(10, 10, 20, 20, 3, 3), hyperslab(t, d2, HyperslabSelection{
-			Start: []uint64{10, 10}, Count: []uint64{20, 20}, Stride: []uint64{3, 3}}))
-		require.Equal(t, strided(0, 0, 20, 15, 2, 3), hyperslab(t, d2, HyperslabSelection{
-			Start: []uint64{0, 0}, Count: []uint64{20, 15}, Stride: []uint64{2, 3}, Block: []uint64{1, 1}}))
-
-		for name, sel := range map[string]HyperslabSelection{
-			"past end":       {Start: []uint64{150, 0}, Count: []uint64{10, 10}},
-			"overhang":       {Start: []uint64{90, 90}, Count: []uint64{20, 20}},
-			"rank 1 on 2":    {Start: []uint64{50}, Count: []uint64{10}},
-			"rank 3 on 2":    {Start: []uint64{0, 0, 0}, Count: []uint64{10, 10, 10}},
-			"zero count":     {Start: []uint64{0, 0}, Count: []uint64{0, 10}},
-			"zero stride":    {Start: []uint64{0, 0}, Count: []uint64{10, 10}, Stride: []uint64{0, 1}},
-			"zero block":     {Start: []uint64{0, 0}, Count: []uint64{10, 10}, Block: []uint64{0, 1}},
-			"strided past":   {Start: []uint64{50, 50}, Count: []uint64{10, 10}, Stride: []uint64{10, 10}, Block: []uint64{1, 1}},
-			"block overhang": {Start: []uint64{95, 95}, Count: []uint64{1, 1}, Stride: []uint64{1, 1}, Block: []uint64{10, 10}},
+		for name, sel := range map[string][2][]uint64{
+			"past end":    {{150, 0}, {10, 10}},
+			"overhang":    {{90, 90}, {20, 20}},
+			"rank 1 on 2": {{50}, {10}},
+			"rank 3 on 2": {{0, 0, 0}, {10, 10, 10}},
 		} {
-			_, err := d2.ReadHyperslab(&sel)
+			_, err := ReadSlice[float64](d2, sel[0], sel[1])
 			require.Error(t, err, name)
 		}
-		_, err := d2.ReadSlice([]uint64{200, 0}, []uint64{10, 10})
-		require.Error(t, err)
 	})
 }
 
@@ -129,26 +103,87 @@ var typedValues = map[string]func(i int) float64{
 	"float64": func(i int) float64 { return float64(i)*0.25 - 50 },
 }
 
+func widen[T Numeric](v []T, err error) ([]float64, error) {
+	out := make([]float64, len(v))
+	for i, x := range v {
+		out[i] = float64(x)
+	}
+	return out, err
+}
+
+// readNative reads ds through the Go type named kind (its on-disk type),
+// whole when start is nil, and widens to float64 for comparison.
+func readNative(ds *Dataset, kind string, start, count []uint64) ([]float64, error) {
+	if start == nil {
+		switch kind {
+		case "int8":
+			return widen(Read[int8](ds))
+		case "uint8":
+			return widen(Read[uint8](ds))
+		case "int16":
+			return widen(Read[int16](ds))
+		case "uint16":
+			return widen(Read[uint16](ds))
+		case "int32":
+			return widen(Read[int32](ds))
+		case "uint32":
+			return widen(Read[uint32](ds))
+		case "int64":
+			return widen(Read[int64](ds))
+		case "uint64":
+			return widen(Read[uint64](ds))
+		case "float32":
+			return widen(Read[float32](ds))
+		}
+		return Read[float64](ds)
+	}
+	switch kind {
+	case "int8":
+		return widen(ReadSlice[int8](ds, start, count))
+	case "uint8":
+		return widen(ReadSlice[uint8](ds, start, count))
+	case "int16":
+		return widen(ReadSlice[int16](ds, start, count))
+	case "uint16":
+		return widen(ReadSlice[uint16](ds, start, count))
+	case "int32":
+		return widen(ReadSlice[int32](ds, start, count))
+	case "uint32":
+		return widen(ReadSlice[uint32](ds, start, count))
+	case "int64":
+		return widen(ReadSlice[int64](ds, start, count))
+	case "uint64":
+		return widen(ReadSlice[uint64](ds, start, count))
+	case "float32":
+		return widen(ReadSlice[float32](ds, start, count))
+	}
+	return ReadSlice[float64](ds, start, count)
+}
+
 func TestReadValues_ChunkedTypes(t *testing.T) {
 	forEachFormat(t, func(t *testing.T, f *File) {
-		check := func(path string, val func(int) float64) {
+		check := func(path, kind string, val func(int) float64) {
 			ds := mustDataset(t, f, path)
-			all, err := ds.Read()
+			all, err := readNative(ds, kind, nil, nil)
 			require.NoError(t, err, path)
 			require.Equal(t, floats(600, val), all, path)
 			band := floats(12*20, func(i int) float64 { return val((i/20+3)*30 + i%20 + 5) })
-			require.Equal(t, band, slice(t, ds, []uint64{3, 5}, []uint64{12, 20}), path)
+			got, err := readNative(ds, kind, []uint64{3, 5}, []uint64{12, 20})
+			require.NoError(t, err, path)
+			require.Equal(t, band, got, path)
+			if kind != "int64" && kind != "uint64" {
+				// Every narrower type widens to float64 exactly.
+				wide, err := Read[float64](ds)
+				require.NoError(t, err, path)
+				require.Equal(t, all, wide, path)
+			}
 		}
 		for name, val := range typedValues {
-			check("/typed/"+name, val)
+			check("/typed/"+name, name, val)
 		}
 		for _, name := range []string{"int16", "uint32", "float32", "float64"} {
-			check("/be/"+name, typedValues[name])
+			check("/be/"+name, name, typedValues[name])
 		}
-
-		got := hyperslab(t, mustDataset(t, f, "/typed/strided_i32"), HyperslabSelection{
-			Start: []uint64{0, 0}, Count: []uint64{10, 15}, Stride: []uint64{2, 2}, Block: []uint64{1, 1}})
-		require.Equal(t, floats(150, func(i int) float64 { return float64((i/15)*2*30 + (i%15)*2) }), got)
 	})
 }
 
@@ -158,17 +193,21 @@ func TestReadValues_IntegerExtremes(t *testing.T) {
 			"int8":   {-128, -1, 0, 1, 127},
 			"int16":  {-32768, -1, 0, 1, 32767},
 			"int32":  {-(1 << 30), -1, 0, 1, (1 << 30) - 1},
-			"int64":  {-(1 << 60), -1, 0, 1, (1 << 60) - 1},
 			"uint8":  {0, 1, 127, 200, 255},
 			"uint16": {0, 1, 32768, 65535},
 			"uint32": {0, 1, 1 << 31, 4294967295},
-			"uint64": {0, 1, 1 << 40, (1 << 53) - 1},
 		} {
-			got, err := mustDataset(t, f, "/edge/"+name).Read()
+			got, err := Read[float64](mustDataset(t, f, "/edge/"+name))
 			require.NoError(t, err, name)
 			require.Equal(t, want, got, name)
 		}
-		got, err := mustDataset(t, f, "/edge/classes").Read()
+		i64, err := Read[int64](mustDataset(t, f, "/edge/int64"))
+		require.NoError(t, err)
+		require.Equal(t, []int64{-(1 << 60), -1, 0, 1, (1 << 60) - 1}, i64)
+		u64, err := Read[uint64](mustDataset(t, f, "/edge/uint64"))
+		require.NoError(t, err)
+		require.Equal(t, []uint64{0, 1, 1 << 40, (1 << 53) - 1}, u64)
+		got, err := Read[float64](mustDataset(t, f, "/edge/classes"))
 		require.NoError(t, err)
 		require.Equal(t, floats(256, func(i int) float64 { return []float64{0, 1, 2, 255}[i%4] }), got)
 	})
@@ -179,36 +218,32 @@ func TestReadValues_Shapes(t *testing.T) {
 		sl := func(path string, start, count []uint64) []float64 {
 			return slice(t, mustDataset(t, f, "/shape/"+path), start, count)
 		}
+		sl64 := func(path string, start, count []uint64) []float64 {
+			v, err := readNative(mustDataset(t, f, "/shape/"+path), "int64", start, count)
+			require.NoError(t, err, path)
+			return v
+		}
 		require.Equal(t, floats(50, func(i int) float64 { return float64(float32(10+i) * 1.5) }),
 			sl("float32_data", []uint64{10}, []uint64{50}))
 		require.Equal(t, floats(12, func(i int) float64 { return float64(float32((i/4+2)*10+i%4+3) * 0.25) }),
 			sl("f32_matrix", []uint64{2, 3}, []uint64{3, 4}))
 		require.Equal(t, floats(50, func(i int) float64 { return float64((25 + i) * 1000) }),
-			sl("int64_data", []uint64{25}, []uint64{50}))
+			sl64("int64_data", []uint64{25}, []uint64{50}))
 		require.Equal(t, floats(50, func(i int) float64 { return float64((i - 25) * 100) }),
-			sl("neg_data", []uint64{0}, []uint64{50}))
+			sl64("neg_data", []uint64{0}, []uint64{50}))
 		// [2,3,4] out of [4,5,6] = x*100 + y*10 + z, both x planes.
 		require.Equal(t, floats(24, func(i int) float64 { return float64(i/12*100 + (i/4%3)*10 + i%4) }),
 			sl("data_3d", []uint64{0, 0, 0}, []uint64{2, 3, 4}))
-		require.Equal(t, floats(64, func(i int) float64 { return float64((i/16)*200 + (i/4%4)*20 + (i%4)*2) }),
-			hyperslab(t, mustDataset(t, f, "/shape/data_3d_stride"), HyperslabSelection{
-				Start: []uint64{0, 0, 0}, Count: []uint64{4, 4, 4}, Stride: []uint64{2, 2, 2}, Block: []uint64{1, 1, 1}}))
-		require.Equal(t, floats(20, func(i int) float64 { return float64((1+3*(i/4))*100 + 2 + 4*(i%4)) }),
-			hyperslab(t, mustDataset(t, f, "/shape/matrix_stride"), HyperslabSelection{
-				Start: []uint64{1, 2}, Count: []uint64{5, 4}, Stride: []uint64{3, 4}, Block: []uint64{1, 1}}))
 		require.Equal(t, floats(12, func(i int) float64 { return float64(i) }),
 			sl("data_4d", []uint64{0, 0, 0, 0}, []uint64{1, 1, 2, 6}))
 		require.Equal(t, floats(25, func(i int) float64 { return float64(float32((i/5)*100+i%5) * 0.5) }),
 			sl("chunked_f32_2d", []uint64{0, 0}, []uint64{5, 5}))
 		require.Equal(t, floats(25, func(i int) float64 { return float64((i/5)*1000 + (i%5)*7) }),
-			sl("chunked_i64_2d", []uint64{0, 0}, []uint64{5, 5}))
+			sl64("chunked_i64_2d", []uint64{0, 0}, []uint64{5, 5}))
 		require.Equal(t, floats(32, func(i int) float64 { return float64(24 + i) }),
 			sl("full_last", []uint64{3, 0}, []uint64{4, 8}))
 		require.Equal(t, floats(15, func(i int) float64 { return float64(((i/5)*15 + i%5) * 3) }),
 			sl("i32_matrix", []uint64{0, 0}, []uint64{3, 5}))
-
-		_, err := mustDataset(t, f, "/shape/contiguous_data").ChunkIterator()
-		require.Error(t, err, "a contiguous dataset has no chunks to iterate")
 	})
 }
 
@@ -216,7 +251,7 @@ func TestReadValues_ReadLimit(t *testing.T) {
 	for _, path := range readValuesFiles {
 		f, err := Open(path, WithMaxReadBytes(1024))
 		require.NoError(t, err)
-		_, err = mustDataset(t, f, "/shape/remote").Read() // 1024 int32 = 4096 bytes on disk
+		_, err = Read[float64](mustDataset(t, f, "/shape/remote")) // 1024 int32 = 4096 bytes on disk
 		require.ErrorContains(t, err, "WithMaxReadBytes", path)
 		_ = f.Close()
 	}
@@ -309,10 +344,10 @@ func TestReadValues_Tree(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, attrs)
 
-		e, err := mustDataset(t, f, "/tree/science/physics/energy").Read()
+		e, err := Read[float64](mustDataset(t, f, "/tree/science/physics/energy"))
 		require.NoError(t, err)
 		require.Equal(t, []float64{9.8, 3.14, 2.71}, e)
-		d, err := mustDataset(t, f, "/tree/a/b/c/data").Read()
+		d, err := Read[float64](mustDataset(t, f, "/tree/a/b/c/data"))
 		require.NoError(t, err)
 		require.Equal(t, []float64{1, 2, 3, 4, 5}, d)
 
@@ -378,7 +413,7 @@ func TestReadValues_Attributes(t *testing.T) {
 		for i := range 10 {
 			require.Equal(t, fmt.Sprint(float64(i)*0.1), got[fmt.Sprintf("meta_%02d", i)])
 		}
-		v, err := ds.Read()
+		v, err := Read[float64](ds)
 		require.NoError(t, err)
 		require.Equal(t, []float64{1, 2, 3}, v)
 	})
@@ -404,7 +439,7 @@ func TestReadValues_Links(t *testing.T) {
 		require.Equal(t, []string{"ext", "target.h5", "/remote"}, []string{ext.Name(), ext.FileName(), ext.ObjectPath()})
 
 		for _, p := range []string{"/links/soft", "/links/data", "/links/data_alias"} {
-			v, err := mustDataset(t, f, p).Read()
+			v, err := Read[float64](mustDataset(t, f, p))
 			require.NoError(t, err, p)
 			require.Equal(t, []float64{1.5, 2.5, 3.5}, v, p)
 		}
@@ -417,22 +452,28 @@ func TestReadValues_Links(t *testing.T) {
 	})
 }
 
-func TestReadValues_ChunkIteratorContext(t *testing.T) {
-	ds := chunkedData(t)
+// Reads convert only where every on-disk value survives: a producer that
+// widens its type must fail loudly, not be truncated.
+func TestReadValues_LosslessOnly(t *testing.T) {
+	forEachFormat(t, func(t *testing.T, f *File) {
+		typed := func(name string) *Dataset { return mustDataset(t, f, "/typed/"+name) }
+		ok := func(_ any, err error) { t.Helper(); require.NoError(t, err) }
+		lossy := func(_ any, err error) { t.Helper(); require.ErrorContains(t, err, "without loss") }
 
-	ctx, cancel := context.WithCancel(context.Background())
-	it, err := ds.ChunkIteratorWithContext(ctx)
-	require.NoError(t, err)
-	require.True(t, it.Next())
-	cancel()
-	require.False(t, it.Next())
-	require.ErrorIs(t, it.Err(), context.Canceled)
-
-	ctx, cancel = context.WithTimeout(context.Background(), time.Nanosecond)
-	defer cancel()
-	<-ctx.Done()
-	it, err = ds.ChunkIteratorWithContext(ctx)
-	require.NoError(t, err)
-	require.False(t, it.Next())
-	require.ErrorIs(t, it.Err(), context.DeadlineExceeded)
+		ok(Read[int32](typed("uint16")))   // unsigned into wider signed
+		ok(Read[uint64](typed("uint32")))  // same kind, wider
+		ok(Read[float32](typed("int16")))  // 16-bit integer fits float32's mantissa
+		ok(Read[float64](typed("uint32"))) // 32-bit integer fits float64's mantissa
+		ok(Read[float64](typed("float32")))
+		lossy(Read[uint8](typed("uint16")))
+		lossy(Read[int16](typed("uint16")))
+		lossy(Read[uint32](typed("int32")))
+		lossy(Read[float32](typed("uint32")))
+		lossy(Read[float64](typed("int64")))
+		lossy(Read[float32](typed("float64")))
+		lossy(Read[int64](typed("float32")))
+		lossy(ReadSlice[uint8](typed("uint16"), []uint64{0, 0}, []uint64{1, 1}))
+		_, err := Read[float64](mustDataset(t, f, "/str/words"))
+		require.ErrorContains(t, err, "not numeric")
+	})
 }

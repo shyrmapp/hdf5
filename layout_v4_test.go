@@ -39,7 +39,7 @@ func readOnlyDataset(t *testing.T, path string) []float64 {
 	f.Walk(func(_ string, obj Object) {
 		if ds, ok := obj.(*Dataset); ok {
 			found = true
-			vals, err := ds.Read()
+			vals, err := Read[float64](ds)
 			require.NoError(t, err)
 			got = vals
 		}
@@ -89,7 +89,7 @@ func TestLayoutV4Hyperslab(t *testing.T) {
 	require.NotNil(t, ds)
 
 	// Rows 5..6, columns 8..12: spans chunk boundary at column 10.
-	got, err := ds.ReadSlice([]uint64{5, 8}, []uint64{2, 5})
+	got, err := ReadSlice[float64](ds, []uint64{5, 8}, []uint64{2, 5})
 	require.NoError(t, err)
 	require.Equal(t, []float64{
 		508, 509, 510, 511, 512,
@@ -97,9 +97,9 @@ func TestLayoutV4Hyperslab(t *testing.T) {
 	}, got)
 }
 
-// TestLayoutV4ChunkIterator iterates the chunks of an Extensible Array
-// indexed dataset to cover the v4 chunk index path in ChunkIterator.
-func TestLayoutV4ChunkIterator(t *testing.T) {
+// TestLayoutV4ExtensibleArrayRead reads an Extensible Array indexed dataset
+// (8 chunks of 25) whole, covering the v4 chunk index path in Read.
+func TestLayoutV4ExtensibleArrayRead(t *testing.T) {
 	f, err := Open("testdata/layout_v4/v4_ext.h5")
 	require.NoError(t, err)
 	defer f.Close()
@@ -111,17 +111,7 @@ func TestLayoutV4ChunkIterator(t *testing.T) {
 		}
 	})
 	require.NotNil(t, ds)
-
-	iter, err := ds.ChunkIterator()
+	all, err := Read[float64](ds)
 	require.NoError(t, err)
-	require.Equal(t, 8, iter.Total()) // 200 elements / 25 per chunk.
-
-	var all []float64
-	for iter.Next() {
-		chunk, err := iter.Chunk()
-		require.NoError(t, err)
-		all = append(all, chunk.([]float64)...)
-	}
-	require.NoError(t, iter.Err())
 	require.Equal(t, counterValues(200), all)
 }

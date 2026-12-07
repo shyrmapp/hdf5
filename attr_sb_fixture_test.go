@@ -56,7 +56,7 @@ func TestSuperblockSizesFromC(t *testing.T) {
 
 			obj, err := f.Resolve("/d")
 			require.NoError(t, err)
-			vals, err := obj.(*Dataset).Read()
+			vals, err := Read[float64](obj.(*Dataset))
 			require.NoError(t, err)
 			require.Equal(t, []float64{0, 1, 2, 3, 4}, vals)
 		})

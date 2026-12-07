@@ -57,7 +57,7 @@ func TestHDF5v2Latest_FullRead(t *testing.T) {
 			read[path] = len(v)
 			return
 		}
-		v, err := ds.Read()
+		v, err := Read[float64](ds)
 		require.NoError(t, err, path)
 		read[path] = len(v)
 	})
@@ -78,7 +78,7 @@ func TestFloat16Read(t *testing.T) {
 	var got []float64
 	f.Walk(func(path string, obj Object) {
 		if ds, ok := obj.(*Dataset); ok && path == "/f16" {
-			got, err = ds.Read()
+			got, err = Read[float64](ds)
 			require.NoError(t, err)
 		}
 	})

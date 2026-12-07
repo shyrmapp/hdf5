@@ -28,7 +28,7 @@ func TestContiguousHugeStrideBoundedAlloc(t *testing.T) {
 	ds := blobDataset(nil, 1<<20)
 	ds.file.reader = patternReader{}
 	dims := []uint64{1 << 30}
-	sel := &HyperslabSelection{Start: []uint64{0}, Count: []uint64{2}, Stride: []uint64{1 << 29}, Block: []uint64{1}}
+	sel := &hyperslabSelection{Start: []uint64{0}, Count: []uint64{2}, Stride: []uint64{1 << 29}, Block: []uint64{1}}
 	layout := &core.DataLayoutMessage{DataAddress: 0}
 
 	var before, after runtime.MemStats
@@ -37,46 +37,14 @@ func TestContiguousHugeStrideBoundedAlloc(t *testing.T) {
 		&core.DataspaceMessage{Type: core.DataspaceSimple, Dimensions: dims}, layout, nil)
 	runtime.ReadMemStats(&after)
 	require.NoError(t, err)
-	require.Equal(t, []float64{2.5, 2.5}, got)
+	vals := make([]float64, 2)
+	require.NoError(t, core.ConvertInto(vals, got, floatType()))
+	require.Equal(t, []float64{2.5, 2.5}, vals)
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(64<<20))
 }
 
-// ReadHyperslab must leave the caller's selection untouched.
-func TestReadHyperslabDoesNotMutateSelection(t *testing.T) {
-	f, err := Open(filepath.Join("testdata", "simple_float64.h5"))
-	require.NoError(t, err)
-	defer f.Close()
-	var ds *Dataset
-	f.Walk(func(_ string, obj Object) {
-		if d, ok := obj.(*Dataset); ok && ds == nil {
-			ds = d
-		}
-	})
-	require.NotNil(t, ds)
-	dims := []uint64{0}
-	if ds.file != nil {
-		hd, herr := core.ReadObjectHeader(ds.file.reader, ds.address, ds.file.sb)
-		require.NoError(t, herr)
-		for _, m := range hd.Messages {
-			if m.Type == core.MsgDataspace {
-				dsp, perr := core.ParseDataspaceMessage(m.Data)
-				require.NoError(t, perr)
-				dims = dsp.Dimensions
-			}
-		}
-	}
-	sel := &HyperslabSelection{Start: make([]uint64, len(dims)), Count: make([]uint64, len(dims))}
-	for i := range sel.Count {
-		sel.Count[i] = 1
-	}
-	_, err = ds.ReadHyperslab(sel)
-	require.NoError(t, err)
-	require.Nil(t, sel.Stride)
-	require.Nil(t, sel.Block)
-}
-
-// ChunkDims matches ChunkIterator().ChunkDims() for each chunk index type and
-// errors for non-chunked datasets.
+// ChunkDims returns one positive extent per dimension for each chunk index
+// type and errors for non-chunked datasets.
 func TestDatasetChunkDims(t *testing.T) {
 	check := func(t *testing.T, f *File) (chunked int) {
 		f.Walk(func(path string, obj Object) {
@@ -85,13 +53,31 @@ func TestDatasetChunkDims(t *testing.T) {
 				return
 			}
 			got, err := ds.ChunkDims()
-			iter, ierr := ds.ChunkIterator()
-			if ierr != nil {
+			h, herr := core.ReadObjectHeader(ds.file.reader, ds.address, ds.file.sb)
+			require.NoError(t, herr)
+			var rank int
+			chunkedLayout := false
+			for _, m := range h.Messages {
+				switch m.Type {
+				case core.MsgDataspace:
+					dsp, perr := core.ParseDataspaceMessage(m.Data)
+					require.NoError(t, perr)
+					rank = len(dsp.Dimensions)
+				case core.MsgDataLayout:
+					l, perr := core.ParseDataLayoutMessage(m.Data, ds.file.sb)
+					require.NoError(t, perr)
+					chunkedLayout = l.IsChunked()
+				}
+			}
+			if !chunkedLayout {
 				require.Error(t, err, path)
 				return
 			}
 			require.NoError(t, err, path)
-			require.Equal(t, iter.ChunkDims(), got, path)
+			require.Len(t, got, rank, path)
+			for _, c := range got {
+				require.Positive(t, c, path)
+			}
 			chunked++
 		})
 		return chunked
@@ -129,9 +115,9 @@ func TestReadSliceHonorsSmallLimit(t *testing.T) {
 	require.NoError(t, err)
 	ds := obj.(*Dataset)
 
-	_, err = ds.ReadSlice([]uint64{0, 0}, []uint64{1, 1})
+	_, err = ReadSlice[float64](ds, []uint64{0, 0}, []uint64{1, 1})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "limit")
-	_, err = ds.Read()
+	_, err = Read[float64](ds)
 	require.Error(t, err)
 }

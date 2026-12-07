@@ -45,7 +45,7 @@ func TestCInteropIndexCases(t *testing.T) {
 			return
 		}
 		seen++
-		got, err := ds.Read()
+		got, err := Read[float64](ds)
 		require.NoError(t, err, path)
 		require.Equal(t, w, got, path)
 	})

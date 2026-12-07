@@ -27,7 +27,7 @@ func TestReadSuite_Links(t *testing.T) {
 		require.NoError(t, err, path)
 		ds, ok := obj.(*Dataset)
 		require.True(t, ok, "%s resolved to %T", path, obj)
-		got, err := ds.Read()
+		got, err := Read[float64](ds)
 		require.NoError(t, err, path)
 		require.Equal(t, []float64{7, 8, 9}, got, path)
 	}
@@ -96,69 +96,18 @@ func chunkedData(t *testing.T) *Dataset {
 }
 
 // chunked_data[r][c] = 100*r + c, so every value names its own position.
-func TestReadSuite_Hyperslab(t *testing.T) {
+func TestReadSuite_Slice(t *testing.T) {
 	ds := chunkedData(t)
-
-	got, err := ds.ReadHyperslab(&HyperslabSelection{
-		Start: []uint64{5, 7}, Count: []uint64{3, 2},
-		Stride: []uint64{20, 30}, Block: []uint64{2, 2},
-	})
-	require.NoError(t, err)
-	want := make([]float64, 0, 24)
-	for _, r := range []uint64{5, 6, 25, 26, 45, 46} {
-		for _, c := range []uint64{7, 8, 37, 38} {
-			want = append(want, float64(100*r+c))
-		}
-	}
-	require.Equal(t, want, got)
-
-	slice, err := ds.ReadSlice([]uint64{98, 9}, []uint64{2, 3}) // spans chunk edges
+	slice, err := ReadSlice[float64](ds, []uint64{98, 9}, []uint64{2, 3}) // spans chunk edges
 	require.NoError(t, err)
 	require.Equal(t, []float64{9809, 9810, 9811, 9909, 9910, 9911}, slice)
 
-	for name, sel := range map[string]*HyperslabSelection{
-		"start rank":  {Start: []uint64{0}, Count: []uint64{1, 1}},
-		"count rank":  {Start: []uint64{0, 0}, Count: []uint64{1}},
-		"stride rank": {Start: []uint64{0, 0}, Count: []uint64{1, 1}, Stride: []uint64{1}},
-		"block rank":  {Start: []uint64{0, 0}, Count: []uint64{1, 1}, Block: []uint64{1}},
-		"past end":    {Start: []uint64{99, 0}, Count: []uint64{2, 1}},
-		"zero stride": {Start: []uint64{0, 0}, Count: []uint64{2, 1}, Stride: []uint64{0, 1}},
+	for name, sel := range map[string][2][]uint64{
+		"start rank": {{0}, {1, 1}},
+		"count rank": {{0, 0}, {1}},
+		"past end":   {{99, 0}, {2, 1}},
 	} {
-		_, err := ds.ReadHyperslab(sel)
+		_, err := ReadSlice[float64](ds, sel[0], sel[1])
 		require.Error(t, err, name)
 	}
-}
-
-func TestReadSuite_ChunkIterator(t *testing.T) {
-	ds := chunkedData(t)
-	it, err := ds.ChunkIterator()
-	require.NoError(t, err)
-	require.Equal(t, []uint64{100, 100}, it.DatasetDims())
-	require.Equal(t, []uint64{10, 10}, it.ChunkDims())
-	require.Nil(t, it.ChunkCoords(), "no current chunk before Next")
-
-	var calls int
-	it.OnProgress(func(_, total int) { calls++; require.Equal(t, 100, total) })
-	var sum float64
-	for it.Next() {
-		c := it.ChunkCoords()
-		data, err := it.Chunk()
-		require.NoError(t, err)
-		vals := data.([]float64)
-		require.Len(t, vals, 100)
-		require.Equal(t, float64(1000*c[0]+10*c[1]), vals[0], "chunk %v", c)
-		for _, v := range vals {
-			sum += v
-		}
-	}
-	require.NoError(t, it.Err())
-	require.Equal(t, 100, calls)
-	require.Equal(t, float64(9999*10000/2), sum)
-	cur, total := it.Progress()
-	require.Equal(t, 100, total)
-	require.GreaterOrEqual(t, cur, 100)
-
-	it.Reset()
-	require.True(t, it.Next())
-	require.Equal(t, 101, calls, "OnProgress fires again after Reset")
 }

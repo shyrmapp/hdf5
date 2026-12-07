@@ -51,12 +51,11 @@ type OpenOption func(*File)
 //	f, err := hdf5.Open(name, hdf5.WithMaxReadBytes(256<<20))
 //
 // The limit counts the memory the call allocates, not the bytes stored on
-// disk. Reading an int8 dataset through [Dataset.Read] yields float64, so it
-// costs 8 bytes per element, not 1.
+// disk: reading an int8 dataset as float64 costs 8 bytes per element, plus the
+// 1 raw byte.
 //
-// To read data larger than the limit without raising it, use
-// [Dataset.ReadSlice] or [Dataset.ChunkIterator], which read in pieces and are
-// bounded by the size of each piece.
+// To read data larger than the limit without raising it, use [ReadSlice],
+// which reads in pieces bounded by the size of each piece.
 func WithMaxReadBytes(n uint64) OpenOption {
 	return func(f *File) { f.maxReadBytes = n }
 }

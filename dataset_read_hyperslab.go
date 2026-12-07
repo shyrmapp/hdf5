@@ -2,69 +2,80 @@ package hdf5
 
 import (
 	"fmt"
+	"unsafe"
 
 	"github.com/shyrmapp/hdf5/internal/core"
 	"github.com/shyrmapp/hdf5/internal/utils"
 )
 
-// HyperslabSelection represents a rectangular selection in N-dimensional space.
-// It follows the HDF5 hyperslab specification with start, count, stride, and block parameters.
-//
-// Parameters:
-//   - Start: Starting coordinates in each dimension (0-based indexing)
-//   - Count: Number of blocks to select in each dimension
-//   - Stride: Step between blocks in each dimension (nil = default to all 1s)
-//   - Block: Size of each block in each dimension (nil = default to all 1s)
-//
-// The total number of elements selected is: product(Count[i] * Block[i]) for all dimensions.
-//
-// Example 1 - Simple slice (start=100, count=50 in 1D array):
-//
-//	sel := &HyperslabSelection{
-//	    Start: []uint64{100},
-//	    Count: []uint64{50},
-//	}
-//
-// Example 2 - Strided selection (every 2nd element):
-//
-//	sel := &HyperslabSelection{
-//	    Start:  []uint64{0, 0},
-//	    Count:  []uint64{25, 25},  // 25 blocks in each dimension
-//	    Stride: []uint64{2, 2},     // Every 2nd element
-//	    Block:  []uint64{1, 1},     // Each block is 1x1
-//	}
-type HyperslabSelection struct {
+// Numeric is the set of element types a dataset can be read into.
+type Numeric = core.Numeric
+
+// hyperslabSelection is a rectangular selection: start, count, and the
+// stride/block every ReadSlice uses (all 1s).
+type hyperslabSelection struct {
 	Start  []uint64
 	Count  []uint64
-	Stride []uint64 // nil means all 1s (contiguous selection)
-	Block  []uint64 // nil means all 1s (single element blocks)
+	Stride []uint64
+	Block  []uint64
 }
 
-// ReadSlice reads a rectangular block from the dataset using simple start/count parameters.
-// This is a convenience method for the common case of reading a contiguous rectangular region.
-//
-// Parameters:
-//   - start: Starting coordinates in each dimension (0-based)
-//   - count: Number of elements to read in each dimension
-//
-// The number of dimensions in start and count must match the dataset's dimensionality.
-//
-// Example (2D dataset):
-//
-//	// Read 50x50 block starting at position (100, 200)
-//	data, err := dataset.ReadSlice([]uint64{100, 200}, []uint64{50, 50})
-//
-// Returns:
-//   - interface{}: The selected data in the dataset's native type ([]float64, []int32, etc.)
-//   - error: Error if selection is invalid or reading fails
-func (d *Dataset) ReadSlice(start, count []uint64) (interface{}, error) {
-	// Read object header to get dataset metadata
+// Read reads the whole dataset into a new []T. The on-disk type must convert
+// to T without loss (an exact widening; integers into a float only where the
+// mantissa holds them), otherwise Read errors: a producer that widens its
+// type fails loudly instead of being truncated.
+func Read[T Numeric](d *Dataset) ([]T, error) {
 	header, err := core.ReadObjectHeader(d.file.reader, d.address, d.file.sb)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read object header: %w", err)
+		return nil, err
+	}
+	raw, datatype, n, err := core.ReadDatasetRaw(d.file.reader, header, d.file.sb, d.file.maxReadBytes)
+	if err != nil {
+		return nil, err
+	}
+	return convertTo[T](raw, datatype, n, d.file.maxReadBytes)
+}
+
+// ReadSlice reads the rectangular block start..start+count (one entry per
+// dimension) into a new row-major []T, reading only the chunks the block
+// touches. Conversion follows Read.
+//
+//	band, err := hdf5.ReadSlice[float32](ds, []uint64{100, 0}, []uint64{50, width})
+func ReadSlice[T Numeric](d *Dataset, start, count []uint64) ([]T, error) {
+	raw, datatype, err := d.readSliceRaw(start, count, uint64(unsafe.Sizeof(*new(T))))
+	if err != nil {
+		return nil, err
+	}
+	n := uint64(1)
+	for _, c := range count {
+		n *= c // bounded: readSliceRaw checked the product
+	}
+	return convertTo[T](raw, datatype, n, d.file.maxReadBytes)
+}
+
+func convertTo[T Numeric](raw []byte, datatype *core.DatatypeMessage, n, maxBytes uint64) ([]T, error) {
+	if err := core.CheckLossless[T](datatype); err != nil {
+		return nil, err
+	}
+	if err := core.CheckReadSize(n, uint64(unsafe.Sizeof(*new(T))), maxBytes, "dataset"); err != nil {
+		return nil, err
+	}
+	out := make([]T, n)
+	if err := core.ConvertInto(out, raw, datatype); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// readSliceRaw validates start/count against the dataset and returns the
+// block's raw element bytes. outElemSize is the caller's per-element output
+// size, charged against the read limit with the raw bytes.
+func (d *Dataset) readSliceRaw(start, count []uint64, outElemSize uint64) ([]byte, *core.DatatypeMessage, error) {
+	header, err := core.ReadObjectHeader(d.file.reader, d.address, d.file.sb)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read object header: %w", err)
 	}
 
-	// Extract dataspace to validate dimensions
 	var dataspaceMsg *core.HeaderMessage
 	for _, msg := range header.Messages {
 		if msg.Type == core.MsgDataspace {
@@ -72,145 +83,37 @@ func (d *Dataset) ReadSlice(start, count []uint64) (interface{}, error) {
 			break
 		}
 	}
-
 	if dataspaceMsg == nil {
-		return nil, fmt.Errorf("dataspace message not found in dataset")
+		return nil, nil, fmt.Errorf("dataspace message not found in dataset")
 	}
-
 	dataspace, err := core.ParseDataspaceMessage(dataspaceMsg.Data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse dataspace: %w", err)
+		return nil, nil, fmt.Errorf("failed to parse dataspace: %w", err)
 	}
 
-	// Validate dimensions match
 	if len(start) != len(dataspace.Dimensions) {
-		return nil, fmt.Errorf("start dimensions (%d) != dataset dimensions (%d)",
+		return nil, nil, fmt.Errorf("start dimensions (%d) != dataset dimensions (%d)",
 			len(start), len(dataspace.Dimensions))
 	}
 	if len(count) != len(dataspace.Dimensions) {
-		return nil, fmt.Errorf("count dimensions (%d) != dataset dimensions (%d)",
+		return nil, nil, fmt.Errorf("count dimensions (%d) != dataset dimensions (%d)",
 			len(count), len(dataspace.Dimensions))
 	}
-
-	// Validate bounds (start + count must not exceed dataset dimensions)
 	for i := range start {
 		// Overflow-safe form of start+count > dim.
 		if start[i] > dataspace.Dimensions[i] || count[i] > dataspace.Dimensions[i]-start[i] {
-			return nil, fmt.Errorf("selection out of bounds in dimension %d: start=%d + count=%d > size=%d",
+			return nil, nil, fmt.Errorf("selection out of bounds in dimension %d: start=%d + count=%d > size=%d",
 				i, start[i], count[i], dataspace.Dimensions[i])
 		}
 	}
 
-	// Create simple hyperslab selection (stride=1, block=1)
-	selection := &HyperslabSelection{
-		Start:  start,
-		Count:  count,
-		Stride: nil, // Default to all 1s (contiguous)
-		Block:  nil, // Default to all 1s (single elements)
-	}
-
-	// Fill in defaults for Stride and Block
+	selection := &hyperslabSelection{Start: start, Count: count}
 	fillHyperslabDefaults(selection, len(dataspace.Dimensions))
-
-	return d.readHyperslab(selection, header)
-}
-
-// ReadHyperslab reads data with full hyperslab parameters including stride and block.
-// This provides complete control over the selection pattern, allowing strided and blocked selections.
-//
-// Parameters:
-//   - selection: The hyperslab selection specification
-//
-// The selection is validated against the dataset's dimensions before reading.
-//
-// Example (read every 2nd element in 2D):
-//
-//	sel := &HyperslabSelection{
-//	    Start:  []uint64{100, 200},
-//	    Count:  []uint64{25, 25},   // 25 blocks
-//	    Stride: []uint64{2, 2},      // Every 2nd element
-//	    Block:  []uint64{1, 1},      // 1x1 blocks
-//	}
-//	data, err := dataset.ReadHyperslab(sel)
-//
-// Returns:
-//   - interface{}: The selected data in the dataset's native type
-//   - error: Error if selection is invalid or reading fails
-func (d *Dataset) ReadHyperslab(selection *HyperslabSelection) (interface{}, error) {
-	// Read object header to get dataset metadata
-	header, err := core.ReadObjectHeader(d.file.reader, d.address, d.file.sb)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read object header: %w", err)
-	}
-
-	// Extract dataspace to validate dimensions
-	var dataspaceMsg *core.HeaderMessage
-	for _, msg := range header.Messages {
-		if msg.Type == core.MsgDataspace {
-			dataspaceMsg = msg
-			break
-		}
-	}
-
-	if dataspaceMsg == nil {
-		return nil, fmt.Errorf("dataspace message not found in dataset")
-	}
-
-	dataspace, err := core.ParseDataspaceMessage(dataspaceMsg.Data)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse dataspace: %w", err)
-	}
-
-	// Validate on a copy: defaults are filled in and must not leak to the caller.
-	sel := *selection
-	selection = &sel
-	if err := validateHyperslabSelection(selection, dataspace.Dimensions); err != nil {
-		return nil, fmt.Errorf("invalid selection: %w", err)
-	}
-
-	return d.readHyperslab(selection, header)
-}
-
-// validateHyperslabSelection validates a hyperslab selection against dataset dimensions.
-// It checks dimension counts, bounds, and fills in default values for nil Stride/Block.
-func validateHyperslabSelection(sel *HyperslabSelection, dims []uint64) error {
-	ndims := len(dims)
-
-	// Validate dimensionality
-	if err := validateSelectionDimensions(sel, ndims); err != nil {
-		return err
-	}
-
-	// Fill in defaults for nil Stride and Block
-	fillHyperslabDefaults(sel, ndims)
-
-	// Validate bounds for each dimension
-	return validateHyperslabBounds(sel, dims)
-}
-
-// validateSelectionDimensions checks that selection arrays match dataset dimensionality.
-func validateSelectionDimensions(sel *HyperslabSelection, ndims int) error {
-	if len(sel.Start) != ndims {
-		return fmt.Errorf("start dimensions (%d) != dataset dimensions (%d)",
-			len(sel.Start), ndims)
-	}
-	if len(sel.Count) != ndims {
-		return fmt.Errorf("count dimensions (%d) != dataset dimensions (%d)",
-			len(sel.Count), ndims)
-	}
-	if sel.Stride != nil && len(sel.Stride) != ndims {
-		return fmt.Errorf("stride dimensions (%d) != dataset dimensions (%d)",
-			len(sel.Stride), ndims)
-	}
-	if sel.Block != nil && len(sel.Block) != ndims {
-		return fmt.Errorf("block dimensions (%d) != dataset dimensions (%d)",
-			len(sel.Block), ndims)
-	}
-	return nil
+	return d.readHyperslab(selection, header, outElemSize)
 }
 
 // fillHyperslabDefaults fills nil Stride and Block arrays with default values (all 1s).
-func fillHyperslabDefaults(sel *HyperslabSelection, ndims int) {
+func fillHyperslabDefaults(sel *hyperslabSelection, ndims int) {
 	if sel.Stride == nil {
 		sel.Stride = make([]uint64, ndims)
 		for i := range sel.Stride {
@@ -225,86 +128,34 @@ func fillHyperslabDefaults(sel *HyperslabSelection, ndims int) {
 	}
 }
 
-// validateHyperslabBounds checks that selection parameters are valid and within bounds.
-func validateHyperslabBounds(sel *HyperslabSelection, dims []uint64) error {
-	// CVE-2025-44905 fix: Validate hyperslab bounds with overflow checking.
-	if err := utils.ValidateHyperslabBounds(sel.Start, sel.Count, sel.Stride, dims); err != nil {
-		return fmt.Errorf("hyperslab bounds validation failed: %w", err)
-	}
-
-	// CVE-2025-44905 fix: Calculate total elements with overflow check.
-	totalElements, err := utils.CalculateHyperslabElements(sel.Count)
-	if err != nil {
-		return fmt.Errorf("hyperslab too large: %w", err)
-	}
-
-	// Additional validation: ensure reasonable size
-	_ = totalElements // Used for validation above
-
-	// Keep the original per-dimension validation for completeness
-	for i := range dims {
-		if err := validateDimensionBounds(sel, dims, i); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// validateDimensionBounds validates a single dimension's bounds.
-func validateDimensionBounds(sel *HyperslabSelection, dims []uint64, dim int) error {
-	if sel.Count[dim] == 0 {
-		return fmt.Errorf("count must be > 0 in dimension %d", dim)
-	}
-	if sel.Stride[dim] == 0 {
-		return fmt.Errorf("stride must be > 0 in dimension %d", dim)
-	}
-	if sel.Block[dim] == 0 {
-		return fmt.Errorf("block must be > 0 in dimension %d", dim)
-	}
-
-	// Check bounds: start + (count-1)*stride + block must not exceed dimension
-	// (ValidateHyperslabBounds already proved start+(count-1)*stride < dim, so
-	// only the block addition can still overflow.)
-	last := sel.Start[dim] + (sel.Count[dim]-1)*sel.Stride[dim]
-	lastCoord := last + sel.Block[dim]
-	if sel.Block[dim] > dims[dim]-last {
-		return fmt.Errorf("selection out of bounds in dimension %d: "+
-			"start=%d + (count-1)*stride + block = %d > size=%d",
-			dim, sel.Start[dim], lastCoord, dims[dim])
-	}
-	return nil
-}
-
 // readHyperslab is the internal implementation for hyperslab reading.
 // It dispatches to the appropriate layout-specific reader based on the dataset's storage layout.
-func (d *Dataset) readHyperslab(selection *HyperslabSelection, header *core.ObjectHeader) (interface{}, error) {
-	// Extract and parse messages
+func (d *Dataset) readHyperslab(selection *hyperslabSelection, header *core.ObjectHeader, outElemSize uint64) ([]byte, *core.DatatypeMessage, error) {
 	messages, err := extractHyperslabMessages(header)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-
 	parsedMsgs, err := parseHyperslabMessages(messages, d.file.sb)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	// Bound the output before any allocation: the converted float64 result
-	// and the raw bytes must both fit the read limit.
+	// Bound the output before any allocation: the converted result and the
+	// raw bytes must both fit the read limit.
 	n, err := checkedSelectionElements(selection)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := core.CheckReadSize(n, 8, d.file.maxReadBytes, "selection"); err != nil {
-		return nil, err
+	if err := core.CheckReadSize(n, outElemSize, d.file.maxReadBytes, "selection"); err != nil {
+		return nil, nil, err
 	}
 	if err := core.CheckReadSize(n, uint64(parsedMsgs.datatype.Size), d.file.maxReadBytes, "selection"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parsedMsgs.fill = core.FillValueBytes(header, parsedMsgs.datatype.Size)
 
-	// Dispatch to appropriate layout reader
-	return d.dispatchHyperslabReader(selection, parsedMsgs)
+	raw, err := d.dispatchHyperslabReader(selection, parsedMsgs)
+	return raw, parsedMsgs.datatype, err
 }
 
 // hyperslabMessages holds raw message data extracted from object header.
@@ -389,9 +240,9 @@ func parseHyperslabMessages(msgs *hyperslabMessages, sb *core.Superblock) (*pars
 
 // dispatchHyperslabReader dispatches to appropriate layout-specific reader.
 func (d *Dataset) dispatchHyperslabReader(
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	msgs *parsedHyperslabMessages,
-) (interface{}, error) {
+) ([]byte, error) {
 	switch {
 	case msgs.layout.IsCompact():
 		return d.readHyperslabCompact(selection, msgs.datatype, msgs.dataspace, msgs.layout)
@@ -406,7 +257,7 @@ func (d *Dataset) dispatchHyperslabReader(
 
 // checkedSelectionElements is the element count of a selection,
 // product(Count[i]*Block[i]), erroring on uint64 overflow.
-func checkedSelectionElements(sel *HyperslabSelection) (uint64, error) {
+func checkedSelectionElements(sel *hyperslabSelection) (uint64, error) {
 	total := uint64(1)
 	for i := range sel.Count {
 		span, err := utils.SafeMultiply(sel.Count[i], sel.Block[i])
@@ -422,7 +273,7 @@ func checkedSelectionElements(sel *HyperslabSelection) (uint64, error) {
 
 // calculateHyperslabOutputSize calculates the total number of elements in the hyperslab selection.
 // For a hyperslab with stride and block parameters, the total is: product(Count[i] * Block[i]).
-func calculateHyperslabOutputSize(sel *HyperslabSelection) uint64 {
+func calculateHyperslabOutputSize(sel *hyperslabSelection) uint64 {
 	if len(sel.Count) == 0 {
 		return 0
 	}
@@ -442,14 +293,14 @@ func calculateHyperslabOutputSize(sel *HyperslabSelection) uint64 {
 // readHyperslabCompact reads hyperslab from compact layout dataset.
 // Compact layout stores data directly in the object header.
 func (d *Dataset) readHyperslabCompact(
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	datatype *core.DatatypeMessage,
 	dataspace *core.DataspaceMessage,
 	layout *core.DataLayoutMessage,
-) (interface{}, error) {
+) ([]byte, error) {
 	// Compact data is stored in layout.CompactData
 	// We need to extract the selected region from this data
-	return extractHyperslabFromRawData(selection, datatype, dataspace, layout.CompactData, d.file.maxReadBytes)
+	return extractHyperslabFromRawData(selection, datatype, dataspace, layout.CompactData)
 }
 
 // readHyperslabChunked reads hyperslab from chunked layout dataset.
@@ -458,13 +309,13 @@ func (d *Dataset) readHyperslabCompact(
 // OPTIMIZED: Reads ONLY the chunks that overlap with the selection.
 // For a small selection in a large dataset, this dramatically reduces I/O.
 func (d *Dataset) readHyperslabChunked(
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	datatype *core.DatatypeMessage,
 	dataspace *core.DataspaceMessage,
 	layout *core.DataLayoutMessage,
 	filterPipeline *core.FilterPipelineMessage,
 	fill []byte,
-) (interface{}, error) {
+) ([]byte, error) {
 	elementSize := uint64(datatype.Size)
 	dims := dataspace.Dimensions
 	if err := layout.ValidateChunkDims(len(dims), elementSize); err != nil {
@@ -476,7 +327,7 @@ func (d *Dataset) readHyperslabChunked(
 	// Calculate output size
 	outputElements := calculateHyperslabOutputSize(selection)
 	if outputElements == 0 {
-		return []float64{}, nil
+		return []byte{}, nil
 	}
 
 	// An HDF5 chunk is fixed-size, edge chunks included, so this is exactly
@@ -520,12 +371,12 @@ func (d *Dataset) readHyperslabChunked(
 	}
 
 	// Convert bytes to float64
-	return core.ConvertToFloat64(outputData, datatype, outputElements, d.file.maxReadBytes)
+	return outputData, nil
 }
 
 // selectionChunkRange returns, per dimension, the first and last chunk-grid
 // index the selection touches.
-func selectionChunkRange(sel *HyperslabSelection, chunkDims, datasetDims []uint64) (first, last []uint64) {
+func selectionChunkRange(sel *hyperslabSelection, chunkDims, datasetDims []uint64) (first, last []uint64) {
 	first = make([]uint64, len(chunkDims))
 	last = make([]uint64, len(chunkDims))
 	for i := range chunkDims {
@@ -569,7 +420,7 @@ func extractChunkPortion(
 	chunkCoord []uint64,
 	chunkDims []uint64,
 	datasetDims []uint64,
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	elementSize uint64,
 	outputData []byte,
 ) {
@@ -613,7 +464,7 @@ func extractChunkPortion(
 // dstStride the selection output's.
 type chunkCopy struct {
 	chunkData, outputData []byte
-	sel                   *HyperslabSelection
+	sel                   *hyperslabSelection
 	elementSize           uint64
 	chunkStart, chunkEnd  []uint64
 	srcStride, dstStride  []uint64
@@ -711,14 +562,13 @@ func (c *chunkCopy) copyRun(src, dst, n uint64) {
 // The raw data is assumed to be in row-major (C-style) order, where the last dimension
 // varies fastest. The hyperslab selection is also in row-major order.
 //
-// Returns []float64, matching the existing Read() method.
+// Returns the selected elements' raw bytes.
 func extractHyperslabFromRawData(
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	datatype *core.DatatypeMessage,
 	dataspace *core.DataspaceMessage,
 	rawData []byte,
-	maxBytes uint64,
-) (interface{}, error) {
+) ([]byte, error) {
 	elementSize := uint64(datatype.Size)
 	ndims := len(dataspace.Dimensions)
 
@@ -726,7 +576,7 @@ func extractHyperslabFromRawData(
 	outputElements := calculateHyperslabOutputSize(selection)
 	if outputElements == 0 {
 		// Return empty array
-		return []float64{}, nil
+		return []byte{}, nil
 	}
 
 	// Allocate output buffer
@@ -746,7 +596,7 @@ func extractHyperslabFromRawData(
 
 	// Convert bytes to float64 (matching existing Read() behavior)
 	// Future: support other types based on datatype
-	return core.ConvertToFloat64(outputData, datatype, outputElements, maxBytes)
+	return outputData, nil
 }
 
 // extractHyperslabRecursive recursively iterates through hyperslab selection dimensions.
@@ -754,7 +604,7 @@ func extractHyperslabFromRawData(
 func extractHyperslabRecursive(
 	rawData, outputData []byte,
 	dims []uint64,
-	selection *HyperslabSelection,
+	selection *hyperslabSelection,
 	coords []uint64,
 	dimIdx int,
 	elementSize uint64,
@@ -822,7 +672,5 @@ func calculateLinearOffset(coords, dims []uint64) uint64 {
 	return offset
 }
 
-// (datatype conversion is delegated to core.ConvertToFloat64 — see the
-// chunked/contiguous readers above — so the hyperslab path supports exactly
-// the same datatypes as the whole-dataset Read(), including fixed-point
-// integers of every width and sign.)
+// (the hyperslab readers return raw element bytes; Read and ReadSlice share
+// core.ConvertInto, so both support exactly the same datatypes.)
