@@ -58,6 +58,7 @@ Other defenses:
 - Signature and version validation on superblocks, object headers and heaps
 - Hyperslab bounds validation, including overflow in stride arithmetic
 - Soft-link cycle detection, capped at 32 hops (`maxSoftLinkHops`)
+- External links are never followed; `*ExternalLink` is metadata only
 - Datatype nesting capped at 32 levels (`maxDatatypeNesting`)
 - Decompression bounded by the chunk's own uncompressed size. An HDF5 chunk is
   fixed-size — edge chunks included — so the reader knows exactly how many
@@ -79,8 +80,9 @@ Other defenses:
   public read path — seeded with the official HDF5 test corpus. It runs on
   every CI build; the invariant is "error, never panic".
 - `gosec` plus ~35 other linters run in CI.
-- Written files are validated against the official C library
-  (`h5dump`/`h5diff`/`h5repack`) in CI.
+- Read-path fixtures are written by the official C library
+  (`testdata/c_interop/gen_*.c`), so the reader is never tested only
+  against its own output.
 - The official HDF5 test corpus (433 files) is read in CI, with
   [documented exclusions](testdata/hdf5_official/KNOWN_FAILURES.md).
 

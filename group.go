@@ -337,7 +337,7 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 						&SoftLink{name: linkMsg.Name, target: linkMsg.TargetPath})
 				case linkMsg.IsExternalLink():
 					group.children = append(group.children,
-						&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes})
+						&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath})
 				}
 			}
 		}
@@ -380,7 +380,7 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 					}
 					if linkMsg.IsExternalLink() {
 						group.children = append(group.children,
-							&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes})
+							&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath})
 						continue
 					}
 					if !linkMsg.IsHardLink() {
@@ -555,7 +555,7 @@ func (g *Group) loadChildren() error {
 
 	var entries []structures.BTreeEntry
 	switch btreeSig {
-	case "TREE": //nolint:goconst // HDF5 B-tree signature used across multiple packages
+	case "TREE":
 		// v1 B-tree format (used in v0 files and some v1 files).
 		entries, err = structures.ReadGroupBTreeEntries(g.file.reader, btreeAddr, g.file.sb)
 	case "BTRE":
@@ -698,7 +698,7 @@ func linkFromWrapperHeader(file *File, header *core.ObjectHeader, name string) O
 		return &SoftLink{name: linkMsg.Name, target: linkMsg.TargetPath}
 	}
 	if linkMsg.IsExternalLink() {
-		return &ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes}
+		return &ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath}
 	}
 	return nil
 }

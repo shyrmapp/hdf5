@@ -705,28 +705,6 @@ func (c *chunkCopy) copyRun(src, dst, n uint64) {
 	copy(c.outputData[dst*es:(dst+n)*es], c.chunkData[src*es:(src+n)*es])
 }
 
-// selectionOutputIndex returns the row-major position of a dataset
-// coordinate within the hyperslab selection's output buffer. The per-dimension
-// output extent is Count*Block; for the common stride=1, block=1 ReadSlice
-// this is simply coord-start. extractChunkPortion applies the same mapping
-// per run; this per-coordinate form is kept as its reference.
-func selectionOutputIndex(coords []uint64, sel *HyperslabSelection) uint64 {
-	idx := uint64(0)
-	stride := uint64(1)
-	for i := len(coords) - 1; i >= 0; i-- {
-		rel := coords[i] - sel.Start[i]
-		var pos uint64
-		if sel.Stride[i] <= 1 {
-			pos = rel
-		} else {
-			pos = (rel/sel.Stride[i])*sel.Block[i] + rel%sel.Stride[i]
-		}
-		idx += pos * stride
-		stride *= sel.Count[i] * sel.Block[i]
-	}
-	return idx
-}
-
 // extractHyperslabFromRawData extracts a hyperslab selection from raw dataset bytes.
 // This handles the N-dimensional indexing and stride/block logic.
 //

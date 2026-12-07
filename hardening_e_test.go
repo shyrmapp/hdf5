@@ -111,8 +111,8 @@ func TestDatasetChunkDims(t *testing.T) {
 			}
 		})
 	}
-	t.Run("written v1 b-tree", func(t *testing.T) {
-		f, err := Open(createChunkedTestFile(t))
+	t.Run("libhdf5 v1 b-tree", func(t *testing.T) {
+		f, err := Open(readSuite)
 		require.NoError(t, err)
 		defer f.Close()
 		require.Positive(t, check(t, f))
@@ -122,7 +122,7 @@ func TestDatasetChunkDims(t *testing.T) {
 // With a limit below one chunk's size, reading one element of that chunk must
 // fail on the public path.
 func TestReadSliceHonorsSmallLimit(t *testing.T) {
-	f, err := Open(createChunkedTestFile(t), WithMaxReadBytes(100))
+	f, err := Open(readSuite, WithMaxReadBytes(100))
 	require.NoError(t, err)
 	defer f.Close()
 	obj, err := f.Resolve("/chunked_data")

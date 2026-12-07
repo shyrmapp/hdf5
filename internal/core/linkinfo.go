@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
 	"github.com/shyrmapp/hdf5/internal/utils"
 )
 
@@ -152,88 +153,6 @@ func ParseLinkInfoMessage(data []byte, sb *Superblock) (*LinkInfoMessage, error)
 	}
 
 	return lim, nil
-}
-
-// EncodeLinkInfoMessage encodes Link Info message for writing.
-//
-// This implements the encoding logic matching the C reference H5Olinfo.c:H5O__linfo_encode().
-//
-// Format:
-//   - Version (1 byte): Always 0
-//   - Flags (1 byte): Bit 0 = track creation order, Bit 1 = index creation order
-//   - Max Creation Order (8 bytes, int64, optional): Present if bit 0 of flags is set
-//   - Fractal Heap Address (offsetSize bytes): Always present
-//   - Name B-tree Address (offsetSize bytes): Always present
-//   - Creation Order B-tree Address (offsetSize bytes, optional): Present if bit 1 of flags is set
-//
-// Parameters:
-//   - lim: Link Info message to encode
-//   - sb: Superblock for offset size and endianness
-//
-// Returns:
-//   - Encoded message bytes
-//   - Error if encoding fails
-//
-// Reference: H5Olinfo.c - H5O__linfo_encode().
-func EncodeLinkInfoMessage(lim *LinkInfoMessage, sb *Superblock) ([]byte, error) {
-	if lim == nil {
-		return nil, errors.New("link info message is nil")
-	}
-
-	// Validate version
-	if lim.Version != 0 {
-		return nil, fmt.Errorf("unsupported link info version: %d (only version 0 is supported)", lim.Version)
-	}
-
-	// Calculate message size
-	size := 2 // Version (1) + Flags (1)
-
-	// Add max creation order field if tracking
-	if lim.HasCreationOrderTracking() {
-		size += 8 // MaxCreationOrder (int64)
-	}
-
-	// Add heap and name B-tree addresses (always present)
-	size += 2 * int(sb.OffsetSize) // FractalHeapAddress + NameBTreeAddress
-
-	// Add creation order B-tree address if indexed
-	if lim.HasCreationOrderIndex() {
-		size += int(sb.OffsetSize) // CreationOrderBTreeAddress
-	}
-
-	buf := make([]byte, size)
-	offset := 0
-
-	// Write version (byte 0)
-	buf[offset] = lim.Version
-	offset++
-
-	// Write flags (byte 1)
-	buf[offset] = lim.Flags
-	offset++
-
-	// Write max creation order (8 bytes, int64) if tracked
-	if lim.HasCreationOrderTracking() {
-		// Safe conversion: max_corder is always non-negative (validated in ParseLinkInfoMessage)
-		//nolint:gosec // G115: max_corder is validated to be non-negative
-		binary.LittleEndian.PutUint64(buf[offset:offset+8], uint64(lim.MaxCreationOrder))
-		offset += 8
-	}
-
-	// Write fractal heap address (always present)
-	utils.PutUint(buf[offset:], lim.FractalHeapAddress, int(sb.OffsetSize), sb.Endianness)
-	offset += int(sb.OffsetSize)
-
-	// Write name B-tree address (always present)
-	utils.PutUint(buf[offset:], lim.NameBTreeAddress, int(sb.OffsetSize), sb.Endianness)
-	offset += int(sb.OffsetSize)
-
-	// Write creation order B-tree address if indexed
-	if lim.HasCreationOrderIndex() {
-		utils.PutUint(buf[offset:], lim.CreationOrderBTreeAddress, int(sb.OffsetSize), sb.Endianness)
-	}
-
-	return buf, nil
 }
 
 // Note: readUint64 helper function is defined in datalayout.go

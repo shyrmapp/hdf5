@@ -6,17 +6,14 @@
 
 A pure-Go HDF5 library: no CGo, cross-platform, verified against the official
 C library. Read support covers the default HDF5 format produced by any 1.x/2.x
-release; write output is validated with h5dump/h5diff/h5repack in CI.
+release. Read-only since v0.20.0: no write API, no external-link following.
 
 ## 📅 Planned
 
 ### Shipped in v0.15 / v0.16
 
-- ✅ LZF write (`WithLZFCompression`, h5py/PyTables compatible)
 - ✅ float16 read (`H5T_IEEE_F16LE/BE`)
-- ✅ Public compound-write API (`CompoundField`/`NewCompoundType`/
-  `CreateCompoundDatasetFromFields`)
-- ✅ Soft/external link resolution (`File.Resolve`, `SoftLink`/`ExternalLink`
+- ✅ Soft link resolution (`File.Resolve`, `SoftLink`/`ExternalLink`
   objects, cycle detection)
 - ✅ Data layout v4/v5 read with all five modern chunk indexes — files
   written under `H5F_LIBVER_LATEST` (h5py `libver="latest"`) now read
@@ -26,7 +23,6 @@ release; write output is validated with h5dump/h5diff/h5repack in CI.
 
 - Paged fixed/extensible-array data blocks; v2 B-tree chunk index depth > 1
 - float16/complex in attributes and hyperslab selections
-- Layout v4 write support (currently read-only)
 
 ### v1.0.0 — Long-term support
 
@@ -36,17 +32,12 @@ release; write output is validated with h5dump/h5diff/h5repack in CI.
 
 ## ❌ Not planned
 
-- **SZIP write** — [shyrmapp/aec](https://github.com/shyrmapp/aec) is
-  decoder-only; read support landed in v0.16. Encoder only if demand shows up.
-- **BZIP2 write** — stdlib `compress/bzip2` is decompress-only; adding a
-  dependency contradicts the zero-dep design. Read support stays.
-- **User-configurable B-tree rebalancing** — the C library exposes no such
-  API; deletions rebalance automatically. (An earlier speculative
-  Smart/Lazy/Incremental rebalancing API was removed in the v0.15 cleanup.)
+- **Writing** — removed in v0.20.0; v0.19.0 is the last release that writes.
+- **Following external links** — removed in v0.20.0; an untrusted file must
+  not steer the reader to other paths on disk.
 
 ## 📚 Resources
 
 - [CHANGELOG.md](CHANGELOG.md) — full release history
 - [UPSTREAM.md](UPSTREAM.md) — format-spec and C-library version tracking
-- [docs/architecture/OVERVIEW.md](docs/architecture/OVERVIEW.md) — internals
 - [GitHub Discussions](https://github.com/shyrmapp/hdf5/discussions) — support

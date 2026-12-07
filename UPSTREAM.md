@@ -90,7 +90,7 @@ This is a **Pure Go implementation**, not a CGo wrapper or line-by-line port.
 | BZIP2 Filter        | ✅        | ⚠️         | Read only (stdlib) |
 | Scale-Offset Filter | ✅        | ❌         | Not implemented |
 | Dense Attributes    | ✅        | ✅         | Fractal heap + B-tree v2 |
-| Soft/External Links | ✅        | ✅         | Full support |
+| Soft/External Links | ✅        | ⚠️         | Soft links followed; external links reported, never followed |
 | SWMR Mode           | ✅        | ❌         | Not planned (see ROADMAP.md) |
 | Parallel I/O (MPI)  | ✅        | ❌         | Not planned (see ROADMAP.md) |
 | SZIP Compression    | ✅        | ⚠️         | Read only, via shyrmapp/aec (v0.16) |

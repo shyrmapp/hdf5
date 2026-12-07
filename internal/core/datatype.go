@@ -316,39 +316,3 @@ func (dt *DatatypeMessage) GetByteOrder() binary.ByteOrder {
 	}
 	return binary.BigEndian
 }
-
-// GetEncodedSize returns the total size of this datatype message when encoded.
-// This includes the 8-byte header plus properties.
-// Property sizes from HDF5 spec (H5Odtype.c:1630):
-// - Integer: 4 bytes (offset + precision).
-// - Float: 12 bytes (byte order, padding, mantissa, exponent info).
-// - Bitfield: 4 bytes (offset + precision).
-// - Time: 2 bytes.
-// - String: variable (character set + padding type).
-// - Compound: variable (member definitions).
-func (dt *DatatypeMessage) GetEncodedSize() int {
-	switch dt.Class {
-	case DatatypeFixed: // Integer.
-		// 8-byte header + 4 bytes properties (bit offset + precision).
-		return 12
-	case DatatypeFloat:
-		// 8-byte header + 12 bytes properties (byte orders, padding, exponents, etc).
-		return 20
-	case DatatypeBitfield:
-		// 8-byte header + 4 bytes properties (bit offset + precision).
-		return 12
-	case DatatypeTime:
-		// 8-byte header + 2 bytes properties.
-		return 10
-	case DatatypeString:
-		// String properties are minimal, usually just 8-byte header.
-		// but can have padding/charset info.
-		return 8 + len(dt.Properties)
-	case DatatypeCompound:
-		// Compound types: 8-byte header + all member definitions.
-		return 8 + len(dt.Properties)
-	default:
-		// For other types, use actual properties length.
-		return 8 + len(dt.Properties)
-	}
-}

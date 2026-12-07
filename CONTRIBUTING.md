@@ -192,11 +192,9 @@ go tool cover -html=coverage.out -o coverage.html
 hdf5/
 ├── .golangci.yml         # Linter configuration
 ├── cmd/                  # Command-line utilities
-├── docs/                 # Documentation
 ├── internal/             # Internal implementation
 │   ├── core/            # Core HDF5 structures
 │   ├── structures/      # HDF5 data structures
-│   ├── writer/          # File writing, allocation, filters
 │   └── utils/           # Overflow-checked arithmetic, size limits
 ├── testdata/            # Test HDF5 files
 ├── file.go              # Public API - File operations

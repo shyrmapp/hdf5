@@ -2,7 +2,6 @@ package hdf5
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -28,15 +27,13 @@ func (s *SoftLink) Target() string {
 	return s.target
 }
 
-// ExternalLink represents a link to an object in another HDF5 file.
-// File.Resolve stops at external links and returns them; callers resolve
-// them explicitly with ExternalLink.Resolve.
+// ExternalLink represents a link to an object in another HDF5 file. It is
+// metadata only: this package never opens the target, so an untrusted file
+// cannot make the reader touch other paths on disk.
 type ExternalLink struct {
 	name       string
 	fileName   string
 	objectPath string
-
-	maxReadBytes uint64 // the parent file's WithMaxReadBytes, applied to the target
 }
 
 // Name returns the link's name.
@@ -54,36 +51,12 @@ func (e *ExternalLink) ObjectPath() string {
 	return e.objectPath
 }
 
-// Resolve opens the external file and resolves the object path within it.
-// Relative file names are resolved against dir (typically the directory of
-// the file containing the link). The returned *File must be closed by the
-// caller; it stays open so the returned Object remains readable.
-func (e *ExternalLink) Resolve(dir string) (*File, Object, error) {
-	path := e.fileName
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
-	}
-
-	f, err := Open(path, WithMaxReadBytes(e.maxReadBytes))
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open external file %q: %w", path, err)
-	}
-
-	obj, err := f.Resolve(e.objectPath)
-	if err != nil {
-		_ = f.Close()
-		return nil, nil, fmt.Errorf("failed to resolve %q in external file %q: %w", e.objectPath, path, err)
-	}
-	return f, obj, nil
-}
-
 // Resolve walks to the object at the given absolute path, following soft
 // links along the way (with cycle detection, capped at 32 hops). Soft link
 // targets must be absolute paths; relative targets return an error.
 //
-// Resolve stops at external links and returns the *ExternalLink: the caller
-// resolves those explicitly with ExternalLink.Resolve, which returns the
-// opened external file for the caller to close.
+// Resolve stops at external links and returns the *ExternalLink, which is
+// never followed.
 func (f *File) Resolve(path string) (Object, error) {
 	if !strings.HasPrefix(path, "/") {
 		return nil, fmt.Errorf("path must be absolute (start with '/'), got %q", path)
@@ -130,7 +103,7 @@ func (f *File) resolvePath(path string, visited map[string]bool, hops int) (Obje
 			if i == len(segments)-1 {
 				return obj, nil
 			}
-			return nil, fmt.Errorf("cannot traverse external link %q: resolve it with ExternalLink.Resolve first",
+			return nil, fmt.Errorf("cannot traverse external link %q: external links are not followed",
 				"/"+strings.Join(segments[:i+1], "/"))
 		default:
 			current = child

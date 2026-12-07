@@ -9,8 +9,8 @@
 
 Reads files written by HDF5 1.x and 2.x libraries, including the 2.x "latest"
 format (data layout v4/v5 with modern chunk indexes), complex datatypes, and
-float16. Write output is round-tripped through the official HDF5 tools
-(h5dump/h5diff/h5repack) in CI.
+float16. Read-only: the write API was removed in v0.20.0 (v0.19.0 is the last
+release that writes).
 
 This is the maintained hard fork of [scigolib/hdf5](https://github.com/scigolib/hdf5).
 
@@ -47,8 +47,6 @@ func main() {
 }
 ```
 
-[More examples on pkg.go.dev →](https://pkg.go.dev/github.com/shyrmapp/hdf5#pkg-examples) (from `example_test.go`, run by `go test`)
-
 ## Features
 
 **Reading**
@@ -62,18 +60,11 @@ func main() {
   (HDF5 2.0 class 11), fixed and variable-length strings, compounds,
   arrays, enums, references, opaque
 - Compression: GZIP, LZF, SZIP (via [shyrmapp/aec](https://github.com/shyrmapp/aec)), BZIP2; Shuffle and Fletcher32 filters
-- Attributes (compact and dense), soft/hard/external link resolution
+- Attributes (compact and dense), hard and soft link resolution. External
+  links are reported (`*ExternalLink`) but never followed: an untrusted file
+  cannot make the reader open other paths.
 
-**Writing**
-
-- Contiguous and chunked datasets, all supported datatypes including compounds and
-  variable-length strings
-- Resizable datasets with unlimited dimensions
-- GZIP and LZF compression, Shuffle, Fletcher32
-- Groups, attributes (create/modify/delete), hard/soft/external links
-- Object deletion with space reclamation
-
-**Not supported**: compact-layout write, SZIP write, SWMR, parallel I/O. Concurrent
+**Not supported**: writing, SWMR, parallel I/O. Concurrent
 access to the same `File` requires caller synchronization; separate `File`
 instances are independent. See [ROADMAP.md](ROADMAP.md).
 
@@ -103,8 +94,8 @@ See [SECURITY.md](SECURITY.md) for the full threat model and known gaps.
 - Tested against the official HDF5 test corpus (433 files;
   [documented exclusions](testdata/hdf5_official/KNOWN_FAILURES.md) for
   multi-file and intentionally corrupt inputs)
-- C-library interop testbench in CI: written files verified with
-  h5dump/h5diff/h5repack
+- Fixtures written by the C library (`testdata/c_interop/gen_*.c`), not by
+  this package
 - Fuzzed on every CI build (`FuzzRead`) over the whole read surface
 - Defenses against malformed files: overflow-checked allocation, size
   limits, security regression tests
@@ -112,7 +103,6 @@ See [SECURITY.md](SECURITY.md) for the full threat model and known gaps.
 ## Documentation
 
 - [API Reference](https://pkg.go.dev/github.com/shyrmapp/hdf5)
-- [Architecture Overview](docs/architecture/OVERVIEW.md) — how the format is parsed
 
 ## Development
 

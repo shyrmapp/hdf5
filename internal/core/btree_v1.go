@@ -4,8 +4,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/shyrmapp/hdf5/internal/utils"
 	"io"
+
+	"github.com/shyrmapp/hdf5/internal/utils"
 )
 
 // BTreeV1Node represents a B-tree version 1 node.

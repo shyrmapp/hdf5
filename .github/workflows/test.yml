@@ -43,7 +43,7 @@ jobs:
       shell: bash
       run: go test -race ./...
 
-  # C-library interop - Go-written files validated with official HDF5 tools
+  # C-library interop - tests that cross-check reads against h5dump
   c-interop:
     name: C Library Interop
     runs-on: ubuntu-latest

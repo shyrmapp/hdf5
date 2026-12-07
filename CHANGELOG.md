@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v0.20.0] - 2026-12-07
+
+### Removed
+
+- The write API (`CreateForWrite`, `OpenForWrite`, `FileWriter`,
+  `DatasetWriter`, compound/attribute/link/delete writers) and its internals
+  (`internal/writer`, header/heap/B-tree encoders). v0.19.0 is the last
+  release that writes.
+- `ExternalLink.Resolve`. External links are still returned by `File.Resolve`
+  and `Walk` as metadata; the reader never opens the target file.
+
+### Changed
+
+- Read tests that built their input with the deleted writer now read
+  libhdf5-written fixtures (`testdata/c_interop/gen_read_suite.c`).
+
+---
+
 ## [v0.19.0] - 2026-12-07
 
 ### Added
