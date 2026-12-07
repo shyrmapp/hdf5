@@ -746,7 +746,7 @@ func gzipCompress(t *testing.T, data []byte) []byte {
 // A 4-byte header may claim up to MaxChunkSize of output; with the chunk's
 // real size known it must be refused before aec allocates for it.
 func TestApplySZIPHonoursMaxOutput(t *testing.T) {
-	cd := []uint32{0, 8, 8, 64} // bpp=8
+	cd := []uint32{0, 8, 8, 64}                  // bpp=8
 	data := []byte{0x00, 0x00, 0x00, 0x40, 0x00} // claims 1 GiB
 	_, err := applySZIP(cd, data, 4096)
 	require.Error(t, err)

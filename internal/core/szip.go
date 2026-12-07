@@ -110,8 +110,9 @@ func applySZIP(clientData []uint32, data []byte, maxOutput uint64) ([]byte, erro
 	if c.padScanline {
 		scanlines = (destLen/c.pixelSize + c.pps - 1) / c.pps
 		bufSize = c.rsi * c.ppb * c.pixelSize * scanlines
+		// padding legitimately exceeds destLen, which is already <= maxOutput
 		//nolint:gosec // G115: product of validated non-negative ints
-		if err := utils.ValidateBufferSize(uint64(bufSize), maxOutput, "szip padded buffer"); err != nil {
+		if err := utils.ValidateBufferSize(uint64(bufSize), utils.MaxChunkSize, "szip padded buffer"); err != nil {
 			return nil, err
 		}
 	}

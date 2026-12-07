@@ -408,7 +408,7 @@ func readChunkedData(r io.ReaderAt, layout *DataLayoutMessage, dataspace *Datasp
 	}
 
 	for _, chunk := range chunks {
-		chunkData, err := ReadChunk(r, layout, filterPipeline, chunk, actualChunkDims, dataDims, chunkBytes)
+		chunkData, err := ReadChunk(r, layout, filterPipeline, chunk, actualChunkDims, dataDims, chunkBytes, maxBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -431,7 +431,17 @@ func readChunkedData(r io.ReaderAt, layout *DataLayoutMessage, dataspace *Datasp
 // latter bounds the decompressed size, and a chunk that decodes shorter is an
 // error rather than silently partial data. Shared by the whole-dataset and
 // hyperslab readers so they cannot diverge.
-func ReadChunk(r io.ReaderAt, layout *DataLayoutMessage, filterPipeline *FilterPipelineMessage, chunk ChunkLocation, chunkDims, dataDims []uint64, chunkBytes uint64) ([]byte, error) {
+func ReadChunk(r io.ReaderAt, layout *DataLayoutMessage, filterPipeline *FilterPipelineMessage, chunk ChunkLocation, chunkDims, dataDims []uint64, chunkBytes, maxBytes uint64) ([]byte, error) {
+	if maxBytes == 0 {
+		maxBytes = DefaultMaxReadBytes
+	}
+	// Chunk dims may exceed the dataspace, so the output-size check does not cover them.
+	if chunkBytes > maxBytes {
+		return nil, fmt.Errorf("chunk needs %d bytes, over the %d byte limit", chunkBytes, maxBytes)
+	}
+	if chunk.NBytes > maxBytes {
+		return nil, fmt.Errorf("stored chunk at 0x%x is %d bytes, over the %d byte limit", chunk.Address, chunk.NBytes, maxBytes)
+	}
 	// CVE-2025-7067 fix: Validate chunk size before allocation to prevent buffer overflow.
 	if err := utils.ValidateBufferSize(chunk.NBytes, utils.MaxChunkSize, "chunk data"); err != nil {
 		return nil, fmt.Errorf("invalid chunk size at 0x%x: %w", chunk.Address, err)
@@ -549,7 +559,10 @@ func copyNDChunk(chunkData, fullData []byte, chunkCoords, chunkSize, dataDims []
 	copyDims := make([]uint64, ndims)
 	for i := 0; i < ndims; i++ {
 		// Starting position of this chunk in dataset.
-		startPos := chunkCoords[i] * chunkSize[i]
+		startPos, err := utils.SafeMultiply(chunkCoords[i], chunkSize[i])
+		if err != nil || startPos >= dataDims[i] {
+			return fmt.Errorf("chunk %v lies outside the dataset", chunkCoords)
+		}
 		// Maximum elements we can copy in this dimension.
 		maxCopy := chunkSize[i]
 		if startPos+maxCopy > dataDims[i] {
@@ -561,7 +574,7 @@ func copyNDChunk(chunkData, fullData []byte, chunkCoords, chunkSize, dataDims []
 	// Calculate starting offset in full array for this chunk.
 	dataOffset := uint64(0)
 	for i := 0; i < ndims; i++ {
-		dataOffset += chunkCoords[i] * chunkSize[i] * dataStrides[i]
+		dataOffset += chunkCoords[i] * chunkSize[i] * dataStrides[i] // startPos checked above
 	}
 
 	// Use recursive N-dimensional iteration to copy elements.
@@ -680,6 +693,9 @@ func readContiguousData(r io.ReaderAt, addr, totalElements, elementSize, maxByte
 	// Probe the final byte. os.File.ReadAt reports io.EOF past end of file.
 	var probe [1]byte
 	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
+	if addr > math.MaxInt64 || totalBytes > math.MaxInt64-addr { // addr+totalBytes must not wrap
+		return nil, fmt.Errorf("dataset declares %d bytes at 0x%X, which extends past end of file", totalBytes, addr)
+	}
 	if _, err := r.ReadAt(probe[:], int64(addr+totalBytes-1)); err != nil {
 		return nil, fmt.Errorf(
 			"dataset declares %d bytes at 0x%X, which extends past end of file: %w",

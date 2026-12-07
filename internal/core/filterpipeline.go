@@ -427,7 +427,7 @@ func lzfDecompress(input []byte, maxOutput uint64) ([]byte, error) {
 	}
 
 	// Pre-allocate output buffer (LZF typically achieves 40-50% compression).
-	output := make([]byte, 0, inLen*2)
+	output := make([]byte, 0, min(uint64(inLen)*2, maxOutput))
 	inPos := 0
 
 	for inPos < inLen {
@@ -494,6 +494,10 @@ func lzfDecompress(input []byte, maxOutput uint64) ([]byte, error) {
 		}
 	}
 
+	// The loop-top guard runs before each segment, so the last one can overshoot.
+	if uint64(len(output)) > maxOutput {
+		return nil, fmt.Errorf("lzf: decompressed data exceeds the %d byte chunk size", maxOutput)
+	}
 	return output, nil
 }
 

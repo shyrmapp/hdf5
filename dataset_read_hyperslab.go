@@ -510,7 +510,7 @@ func (d *Dataset) readHyperslabChunked(
 		if !chunkInRange(chunk.Scaled, first, last) {
 			continue
 		}
-		chunkData, err := core.ReadChunk(d.file.reader, layout, filterPipeline, chunk, chunkDims, dims, chunkBytes)
+		chunkData, err := core.ReadChunk(d.file.reader, layout, filterPipeline, chunk, chunkDims, dims, chunkBytes, d.file.maxReadBytes)
 		if err != nil {
 			return nil, fmt.Errorf("failed to extract from chunk %v: %w", chunk.Scaled, err)
 		}
