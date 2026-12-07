@@ -312,15 +312,16 @@ func (a *Attribute) ReadValue() (interface{}, error) {
 		}
 
 		values := make([]string, totalElements)
-		// Many refs may name one big object: read each collection once and
-		// bound the collections plus returned strings by the file size.
+		// Many refs may name one big object: read each collection once, and bound
+		// the collections read and the string bytes returned by the file size each
+		// (separately: the strings sit inside the collections).
 		collections := map[uint64]*GlobalHeapCollection{}
-		budget := newByteBudget(a.reader)
+		heapBudget, strBudget := newByteBudget(a.reader), newByteBudget(a.reader)
 		for i := uint64(0); i < totalElements; i++ {
 			offset := i * refSize
 			elementData := a.Data[offset : offset+refSize]
 
-			str, err := a.readVariableLengthString(elementData, collections, budget)
+			str, err := a.readVariableLengthString(elementData, collections, heapBudget, strBudget)
 			if err != nil {
 				return nil, fmt.Errorf("failed to read variable-length string element %d: %w", i, err)
 			}
@@ -344,7 +345,7 @@ func (a *Attribute) ReadValue() (interface{}, error) {
 //   - Object Index (4 bytes): Index of the object within the collection
 //
 // Reference: HDF5 Format Specification III.E (Global Heap), H5Tvlen.c.
-func (a *Attribute) readVariableLengthString(data []byte, collections map[uint64]*GlobalHeapCollection, budget *byteBudget) (string, error) {
+func (a *Attribute) readVariableLengthString(data []byte, collections map[uint64]*GlobalHeapCollection, heapBudget, strBudget *byteBudget) (string, error) {
 	// Expected size: 4 (length) + offsetSize (heap address) + 4 (object index)
 	expectedSize := 4 + a.offsetSize + 4
 	if len(data) < expectedSize {
@@ -374,7 +375,7 @@ func (a *Attribute) readVariableLengthString(data []byte, collections map[uint64
 		if err != nil {
 			return "", fmt.Errorf("failed to read global heap collection at 0x%X: %w", ref.HeapAddress, err)
 		}
-		if err := budget.spend(collection.Size); err != nil {
+		if err := heapBudget.spend(collection.Size); err != nil {
 			return "", err
 		}
 		collections[ref.HeapAddress] = collection
@@ -388,7 +389,7 @@ func (a *Attribute) readVariableLengthString(data []byte, collections map[uint64
 
 	// Convert object data to string.
 	// Variable-length strings are typically null-terminated.
-	if err := budget.spend(uint64(len(obj.Data))); err != nil {
+	if err := strBudget.spend(uint64(len(obj.Data))); err != nil {
 		return "", err
 	}
 	str := string(obj.Data)

@@ -166,13 +166,16 @@ func parseCompoundData(rawData []byte, compoundType *CompoundType, numElements u
 
 // vlenReads caches global heap collections and bounds the cumulative bytes a
 // compound read pulls from them (N refs to one big object must not cost N copies).
+// Collections read and string bytes copied are budgeted separately: the strings
+// sit inside the collections, so one shared budget counted them twice.
 type vlenReads struct {
-	budget *byteBudget
+	budget *byteBudget // collections read
+	strs   *byteBudget // string bytes copied out
 	heaps  map[uint64]*GlobalHeapCollection
 }
 
 func newVlenReads(r io.ReaderAt) *vlenReads {
-	return &vlenReads{budget: newByteBudget(r), heaps: make(map[uint64]*GlobalHeapCollection)}
+	return &vlenReads{budget: newByteBudget(r), strs: newByteBudget(r), heaps: make(map[uint64]*GlobalHeapCollection)}
 }
 
 // compoundRowCost estimates the bytes one decoded row occupies: a map header
@@ -400,7 +403,7 @@ func readVariableString(r io.ReaderAt, data []byte, sb *Superblock, vr *vlenRead
 
 	// Convert object data to string.
 	// Variable-length strings are typically null-terminated.
-	if err := vr.budget.spend(uint64(len(obj.Data))); err != nil {
+	if err := vr.strs.spend(uint64(len(obj.Data))); err != nil {
 		return "", err
 	}
 	str := string(obj.Data)

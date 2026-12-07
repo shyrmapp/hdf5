@@ -20,6 +20,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contiguous strided reads with a span over the read limit read element by
   element instead of allocating the span.
 - Implicit chunk indexes above 4M chunks are rejected instead of materialised.
+- `[Fletcher32, Deflate]` (and other Fletcher32-first) pipelines read: each
+  stage's output cap allows 4 bytes per Fletcher32 still to be stripped.
+  Valid files written by `h5repack -f FLET -f GZIP` failed before.
+- The global heap reads collection and object sizes as length-sized, not
+  offset-sized (files with 4-byte offsets and 8-byte lengths).
+- Symbol Table messages read offset-sized addresses (4-byte-offset files with
+  an uncached symbol table lost their children silently).
+- Multi-level v1 group B-trees are walked (old-style groups with more links
+  than one leaf holds failed to open); child levels must step down by one.
+- A group B-tree child that is not a valid SNOD is an error instead of being
+  dropped silently.
+- External links open their target with the parent file's read limit.
+
+### Security
+
+Malformed-file hardening for untrusted input; every item has a test that
+fails without it.
+
+- `WithMaxReadBytes` now also bounds chunk allocation and decompression:
+  chunks (declared and stored) and SZIP output over the limit are rejected.
+  A limit below one chunk's size now fails reads of that chunk, even for a
+  small selection; the default (1 GiB, also for 0) is unchanged.
+- Stack overflows: cyclic traditional groups, self-pointing and long chains of
+  single-entry SNOD redirects.
+- Panics: v1 B-tree `EntriesUsed` 65535, `copyNDChunk` chunk past the
+  dataset, extensible-array geometry and paged fixed-array page counts,
+  fractal-heap and extensible-array cache aliasing, VLen element size under
+  the header size, dense attribute name padding wrap.
+- Memory amplification: cumulative byte budgets (file size) on v1/v2 B-tree,
+  extensible-array and group B-tree walks; duplicate SNOD pointers deduped;
+  extensible-array blocks claimed by two slots rejected; huge fractal-heap
+  IDs bounded by the file; VLen string attributes and compounds cache heap
+  collections under a budget; LZF pre-allocation bounded by the output cap;
+  size claims (v1 B-tree, SNOD, local heap) checked before allocation.
+- Object headers: v2 messages must stay inside the checksummed block and are
+  parsed from it (no second copy); message caps count empty messages and apply
+  inside every block; v1 header size bounded; trailing-padding guard in
+  continuation blocks.
+- `readContiguousData` address + size wrap no longer bypasses the EOF probe.
 
 ---
 
