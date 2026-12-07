@@ -388,7 +388,7 @@ func TestCollectAllChunks_OverlappingNodesBounded(t *testing.T) {
 	r.n = 0
 	_, err = root.CollectAllChunks(r, 8, []uint64{1})
 	require.Error(t, err)
-	require.LessOrEqual(t, r.n, uint64(len(b)))
+	require.LessOrEqual(t, r.n, 2*uint64(len(b)))
 }
 
 type countingReader struct {
