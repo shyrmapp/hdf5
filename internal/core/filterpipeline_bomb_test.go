@@ -56,7 +56,7 @@ func TestDeflateUnknownLimitFallsBackToMaxChunkSize(t *testing.T) {
 	require.Len(t, out, 1<<20)
 
 	// readAllBounded is where 0 is normalized; confirm the ceiling it picks.
-	_, err = readAllBounded(bytes.NewReader(make([]byte, 8)), 0)
+	_, err = readAllBounded(bytes.NewReader(make([]byte, 8)), 0, 0)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1<<30), uint64(utils.MaxChunkSize))
 }

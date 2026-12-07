@@ -285,7 +285,9 @@ func applyDeflate(data []byte, maxOutput uint64) ([]byte, error) {
 	}
 	defer func() { _ = reader.Close() }()
 
-	decompressed, err := readAllBounded(reader, maxOutput)
+	// Deflate expands at most 1032:1, so the hint never exceeds what this
+	// input can produce, however large a chunk the file claims.
+	decompressed, err := readAllBounded(reader, maxOutput, uint64(len(data))*1032)
 	if err != nil {
 		return nil, fmt.Errorf("deflate decompression failed: %w", err)
 	}
@@ -390,7 +392,7 @@ func legacyFletcher32(data []byte) uint32 {
 func applyBZIP2(data []byte, maxOutput uint64) ([]byte, error) {
 	reader := bzip2.NewReader(bytes.NewReader(data))
 
-	decompressed, err := readAllBounded(reader, maxOutput)
+	decompressed, err := readAllBounded(reader, maxOutput, 0)
 	if err != nil {
 		return nil, fmt.Errorf("bzip2 decompression failed: %w", err)
 	}
@@ -531,16 +533,31 @@ func filterName(id FilterID) string {
 // gigabytes of output, and io.ReadAll would faithfully allocate all of it.
 // Reading one byte past the limit is enough to tell "exactly at the limit"
 // from "over it".
-func readAllBounded(r io.Reader, limit uint64) ([]byte, error) {
+//
+// sizeHint, if nonzero, pre-sizes the buffer (capped at limit+1) so a chunk
+// of known size decompresses without io.ReadAll's grow-and-copy; callers
+// bound it by what the compressed input can actually produce.
+func readAllBounded(r io.Reader, limit, sizeHint uint64) ([]byte, error) {
 	// Normalize here rather than at the call sites: a helper where an
 	// unspecified limit silently means "unbounded" is a footgun.
 	if limit == 0 || limit > utils.MaxChunkSize {
 		limit = utils.MaxChunkSize
 	}
 
-	out, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
-	if err != nil {
-		return nil, err
+	out := make([]byte, 0, max(min(sizeHint, limit)+1, 512))
+	lr := io.LimitReader(r, int64(limit)+1)
+	for {
+		n, err := lr.Read(out[len(out):cap(out)])
+		out = out[:len(out)+n]
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(out) == cap(out) {
+			out = append(out, 0)[:len(out)] // grow
+		}
 	}
 	if uint64(len(out)) > limit {
 		return nil, fmt.Errorf(
