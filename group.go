@@ -6,6 +6,7 @@ import (
 
 	"github.com/shyrmapp/hdf5/internal/core"
 	"github.com/shyrmapp/hdf5/internal/structures"
+	"github.com/shyrmapp/hdf5/internal/utils"
 )
 
 // HDF5 signature constants.
@@ -336,7 +337,7 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 						&SoftLink{name: linkMsg.Name, target: linkMsg.TargetPath})
 				case linkMsg.IsExternalLink():
 					group.children = append(group.children,
-						&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath})
+						&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes})
 				}
 			}
 		}
@@ -379,7 +380,7 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 					}
 					if linkMsg.IsExternalLink() {
 						group.children = append(group.children,
-							&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath})
+							&ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes})
 						continue
 					}
 					if !linkMsg.IsHardLink() {
@@ -401,12 +402,8 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 			// First check for Symbol Table message in object header
 			for _, msg := range header.Messages {
 				if msg.Type == core.MsgSymbolTable {
-					// Symbol table message data format:
-					// Bytes 0-7: B-tree address.
-					// Bytes 8-15: Local heap address.
-					if len(msg.Data) >= 16 {
-						btreeAddr := sb.Endianness.Uint64(msg.Data[0:8])
-						heapAddr := sb.Endianness.Uint64(msg.Data[8:16])
+					// Symbol table message: B-tree address, then local heap address (Offset-sized).
+					if btreeAddr, heapAddr, ok := symbolTableAddrs(msg.Data, sb); ok {
 
 						group.symbolTable = &structures.SymbolTable{
 							Version:      1,
@@ -443,6 +440,15 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 	return group, nil
 }
 
+// symbolTableAddrs decodes a Symbol Table message: B-tree then local heap address, each Offset-sized.
+func symbolTableAddrs(data []byte, sb *core.Superblock) (btree, heap uint64, ok bool) {
+	n := int(sb.OffsetSize)
+	if n == 0 || len(data) < 2*n {
+		return 0, 0, false
+	}
+	return utils.ReadUint(data, n, sb.Endianness), utils.ReadUint(data[n:], n, sb.Endianness), true
+}
+
 func loadTraditionalGroup(file *File, address uint64) (*Group, error) {
 	// Hard-link cycle: this SNOD is already being loaded further up the stack.
 	if file.loadingGroups[address] {
@@ -474,8 +480,7 @@ func loadTraditionalGroup(file *File, address uint64) (*Group, error) {
 	if err == nil {
 		// Find symbol table message.
 		for _, msg := range rootHeader.Messages {
-			if msg.Type == core.MsgSymbolTable && len(msg.Data) >= 16 {
-				heapAddr := file.sb.Endianness.Uint64(msg.Data[8:16])
+			if _, heapAddr, ok := symbolTableAddrs(msg.Data, file.sb); msg.Type == core.MsgSymbolTable && ok {
 				heap, err = structures.LoadLocalHeap(file.reader, heapAddr, file.sb)
 				if err != nil {
 					return nil, fmt.Errorf("local heap load failed: %w", err)
@@ -694,15 +699,24 @@ func linkFromWrapperHeader(file *File, header *core.ObjectHeader, name string) O
 		return &SoftLink{name: linkMsg.Name, target: linkMsg.TargetPath}
 	}
 	if linkMsg.IsExternalLink() {
-		return &ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath}
+		return &ExternalLink{name: linkMsg.Name, fileName: linkMsg.FileName, objectPath: linkMsg.ObjectPath, maxReadBytes: file.maxReadBytes}
 	}
 	return nil
 }
 
 func loadObject(file *File, address uint64, name string) (Object, error) {
+	// Redirect SNODs are followed in a loop: a chain of distinct ones must not
+	// recurse to its length (a stack overflow is fatal). They stay marked in
+	// loadingGroups until this call returns, so a chain that loops back errors.
+	var onPath []uint64
+	defer func() {
+		for _, a := range onPath {
+			delete(file.loadingGroups, a)
+		}
+	}()
+
 	// Check signature first - SNOD means traditional group format.
-	sig := readSignature(file.reader, address)
-	if sig == SignatureSNOD {
+	for readSignature(file.reader, address) == SignatureSNOD {
 		// SNOD is a symbol table node - it might be:
 		// 1. A true group with multiple children.
 		// 2. A redirect node with single entry (v0 files).
@@ -722,8 +736,7 @@ func loadObject(file *File, address uint64, name string) (Object, error) {
 
 			var heap *structures.LocalHeap
 			for _, msg := range rootHeader.Messages {
-				if msg.Type == core.MsgSymbolTable && len(msg.Data) >= 16 {
-					heapAddr := file.sb.Endianness.Uint64(msg.Data[8:16])
+				if _, heapAddr, ok := symbolTableAddrs(msg.Data, file.sb); msg.Type == core.MsgSymbolTable && ok {
 					heap, err = structures.LoadLocalHeap(file.reader, heapAddr, file.sb)
 					if err != nil {
 						return nil, err
@@ -742,9 +755,9 @@ func loadObject(file *File, address uint64, name string) (Object, error) {
 						return nil, fmt.Errorf("SNOD redirect cycle at 0x%x", address)
 					}
 					file.loadingGroups[address] = true
-					obj, err := loadObject(file, entry.ObjectAddress, name)
-					delete(file.loadingGroups, address)
-					return obj, err
+					onPath = append(onPath, address)
+					address = entry.ObjectAddress
+					continue
 				}
 			}
 		}

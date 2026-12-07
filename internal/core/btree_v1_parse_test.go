@@ -210,7 +210,7 @@ func TestParseBTreeV1Node_TruncatedData(t *testing.T) {
 	node, err := ParseBTreeV1Node(reader, 0, 8, 1, []uint64{10})
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "failed to read B-tree node data")
+	require.Contains(t, err.Error(), "past the end of the file")
 	require.Nil(t, node)
 }
 
@@ -401,3 +401,19 @@ func (c *countingReader) ReadAt(p []byte, off int64) (int, error) {
 	return c.r.ReadAt(p, off)
 }
 func (c *countingReader) Size() int64 { return c.r.Size() }
+
+// A tiny file whose node claims 65535 entries must be rejected before the
+// ~18 MiB node buffer is allocated.
+func TestParseBTreeV1Node_SizeClaimCheckedBeforeAlloc(t *testing.T) {
+	buf := make([]byte, 64)
+	copy(buf, "TREE")
+	buf[4] = 1
+	binary.LittleEndian.PutUint16(buf[6:8], 0xFFFF)
+
+	var err error
+	n := allocatedBytes(func() {
+		_, err = ParseBTreeV1Node(bytes.NewReader(buf), 0, 8, 8, make([]uint64, 8))
+	})
+	require.Error(t, err)
+	require.Less(t, n, uint64(1<<20))
+}

@@ -268,7 +268,8 @@ func parseV2Header(r io.ReaderAt, headerAddr uint64, flags uint8, sb *Superblock
 		msgHeaderSize = 6
 	}
 
-	if err := verifyBlockChecksum(r, headerAddr, end+4, "OHDR"); err != nil {
+	block, err := verifyBlockChecksum(r, headerAddr, end+4, "OHDR")
+	if err != nil {
 		return nil, "", err
 	}
 
@@ -280,12 +281,8 @@ func parseV2Header(r io.ReaderAt, headerAddr uint64, flags uint8, sb *Superblock
 		if err := checkMessages(n); err != nil { // empty messages count too
 			return nil, "", err
 		}
-		// Always read 6 bytes - enough for either 4-byte or 6-byte header
-		headerBuf := make([]byte, 6)
-		//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-		if _, err := r.ReadAt(headerBuf, int64(current)); err != nil {
-			return nil, "", fmt.Errorf("message header read failed: %w", err)
-		}
+		// Messages are parsed from the checksummed block (offsets relative to headerAddr).
+		headerBuf := block[current-headerAddr : current-headerAddr+6]
 
 		// Type is 1 byte, size is 2 bytes, flags is 1 byte
 		// (optional: creation index is 2 bytes if tracked)
@@ -309,11 +306,8 @@ func parseV2Header(r io.ReaderAt, headerAddr uint64, flags uint8, sb *Superblock
 			return nil, "", fmt.Errorf("object header message at 0x%x overruns its block", current)
 		}
 
-		data := make([]byte, int(msgSize))
-		//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-		if _, err := r.ReadAt(data, int64(current+msgHeaderSize)); err != nil {
-			return nil, "", fmt.Errorf("message data read failed: %w", err)
-		}
+		off := current + msgHeaderSize - headerAddr
+		data := block[off : off+uint64(msgSize) : off+uint64(msgSize)]
 
 		if msgType == MsgName && len(data) > 1 {
 			name = string(data[1:])
@@ -392,7 +386,8 @@ func parseV2ContinuationBlock(r io.ReaderAt, blockAddr, blockSize uint64, flags 
 		return nil, "", fmt.Errorf("invalid OCHK signature: % x", sigBuf)
 	}
 
-	if err := verifyBlockChecksum(r, blockAddr, blockAddr+blockSize, "OCHK"); err != nil {
+	block, err := verifyBlockChecksum(r, blockAddr, blockAddr+blockSize, "OCHK")
+	if err != nil {
 		return nil, "", err
 	}
 
@@ -417,11 +412,7 @@ func parseV2ContinuationBlock(r io.ReaderAt, blockAddr, blockSize uint64, flags 
 		if err := checkMessages(n); err != nil {
 			return nil, "", err
 		}
-		headerBuf := make([]byte, 6)
-		//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-		if _, err := r.ReadAt(headerBuf, int64(current)); err != nil {
-			return nil, "", fmt.Errorf("OCHK message header read failed: %w", err)
-		}
+		headerBuf := block[current-blockAddr : current-blockAddr+6]
 
 		msgType := MessageType(headerBuf[0])
 		var msgSize uint16
@@ -439,11 +430,8 @@ func parseV2ContinuationBlock(r io.ReaderAt, blockAddr, blockSize uint64, flags 
 			return nil, "", fmt.Errorf("OCHK message at 0x%x overruns its block", current)
 		}
 
-		data := make([]byte, int(msgSize))
-		//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-		if _, err := r.ReadAt(data, int64(current+msgHeaderSize)); err != nil {
-			return nil, "", fmt.Errorf("OCHK message data read failed: %w", err)
-		}
+		off := current + msgHeaderSize - blockAddr
+		data := block[off : off+uint64(msgSize) : off+uint64(msgSize)]
 
 		if msgType == MsgName && len(data) > 1 {
 			name = string(data[1:])

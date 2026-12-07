@@ -178,3 +178,33 @@ func TestResolve_CFixture_SoftLinks(t *testing.T) {
 		}
 	}
 }
+
+// ExternalLink.Resolve must apply the parent file's WithMaxReadBytes to the
+// target file, not fall back to the default (1 GiB) ceiling.
+func TestExternalLinkResolve_InheritsReadLimit(t *testing.T) {
+	dir := t.TempDir()
+	fw, err := CreateForWrite(filepath.Join(dir, "target.h5"), CreateTruncate)
+	require.NoError(t, err)
+	ds, err := fw.CreateDataset("/remote", Int32, []uint64{1024})
+	require.NoError(t, err)
+	require.NoError(t, ds.Write(make([]int32, 1024)))
+	require.NoError(t, fw.Close())
+
+	sourceFile := filepath.Join(dir, "source.h5")
+	fw, err = CreateForWrite(sourceFile, CreateTruncate)
+	require.NoError(t, err)
+	require.NoError(t, fw.CreateExternalLink("/ext", "target.h5", "/remote"))
+	require.NoError(t, fw.Close())
+
+	f, err := Open(sourceFile, WithMaxReadBytes(1024)) // dataset is 4 KiB as int32
+	require.NoError(t, err)
+	defer f.Close()
+	obj, err := f.Resolve("/ext")
+	require.NoError(t, err)
+	ef, target, err := obj.(*ExternalLink).Resolve(dir)
+	require.NoError(t, err)
+	defer ef.Close()
+
+	_, err = target.(*Dataset).Read()
+	require.ErrorContains(t, err, "WithMaxReadBytes")
+}
