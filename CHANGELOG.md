@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [v0.19.0] - 2026-12-07
+
 ### Added
 
 - `Dataset.ChunkDims()` returns a chunked dataset's chunk dimensions from the
