@@ -83,7 +83,7 @@ func (w *groupBTreeWalk) node(address uint64, wantLevel int) error {
 	keySize := int(sb.LengthSize)
 	offSize := int(sb.OffsetSize)
 	dataSize := entriesUsed*(keySize+offSize) + keySize
-	if err := w.spend(uint64(headerSize) + uint64(dataSize)); err != nil {
+	if err := w.spend(uint64(headerSize) + uint64(dataSize)); err != nil { //nolint:gosec // G115: non-negative
 		return err
 	}
 	data := make([]byte, dataSize)

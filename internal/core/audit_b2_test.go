@@ -8,7 +8,7 @@ import (
 )
 
 // fhib is a one-row indirect block (width 4, 4-byte heap offsets) at any address.
-func fhib(nrows int, width int) []byte {
+func fhib(nrows, width int) []byte {
 	body := cat([]byte("FHIB"), []byte{0}, le64(64), []byte{0, 0, 0, 0}, make([]byte, nrows*width*8))
 	return withChecksum(body)
 }

@@ -404,7 +404,6 @@ func loadModernGroup(file *File, address uint64) (*Group, error) {
 				if msg.Type == core.MsgSymbolTable {
 					// Symbol table message: B-tree address, then local heap address (Offset-sized).
 					if btreeAddr, heapAddr, ok := symbolTableAddrs(msg.Data, sb); ok {
-
 						group.symbolTable = &structures.SymbolTable{
 							Version:      1,
 							BTreeAddress: btreeAddr,

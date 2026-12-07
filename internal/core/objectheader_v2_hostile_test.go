@@ -63,8 +63,9 @@ func TestParseV1Header_ZeroSizeMessagesCapped(t *testing.T) {
 	b[0] = 1
 	binary.LittleEndian.PutUint16(b[2:], 1)
 	binary.LittleEndian.PutUint32(b[8:], 0xFFFFFFF0) // declared size far past the file
-	_, _, _, err := parseV1Header(bytes.NewReader(b), 0, sb)
+	msgs, _, _, err := parseV1Header(bytes.NewReader(b), 0, sb)
 	require.Error(t, err)
+	require.Nil(t, msgs)
 }
 
 // The checksummed block is parsed in place: peak allocation is about one block,

@@ -101,7 +101,7 @@ func gridChunkCount(grid []uint64) (uint64, error) {
 	return n, nil
 }
 
-// maxImplicitEntries caps implicit-index entries: they are materialised (~60 B
+// maxImplicitEntries caps implicit-index entries: they are materialized (~60 B
 // each), and a file of 1-byte chunks would otherwise amplify ~60x in memory.
 // 4M chunks is far beyond any real implicit-indexed (fixed, unfiltered) dataset.
 const maxImplicitEntries = 1 << 22

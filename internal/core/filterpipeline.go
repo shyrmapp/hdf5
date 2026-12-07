@@ -460,7 +460,7 @@ func lzfDecompress(input []byte, maxOutput uint64) ([]byte, error) {
 
 			// Read offset (13 bits across 2 bytes).
 			offsetHigh := int(ctrl & 0x1F)
-			offsetLow := int(input[inPos])
+			offsetLow := int(input[inPos]) //nolint:gosec // G602: inPos < inLen == len(input) checked above
 			inPos++
 
 			offset := (offsetHigh << 8) | offsetLow
@@ -473,7 +473,7 @@ func lzfDecompress(input []byte, maxOutput uint64) ([]byte, error) {
 				if inPos >= inLen {
 					return nil, errors.New("lzf: truncated long backreference")
 				}
-				runLen = int(input[inPos]) + 9
+				runLen = int(input[inPos]) + 9 //nolint:gosec // G602: inPos < inLen == len(input) checked above
 				inPos++
 			} else {
 				// Short backreference: RRROXXXX XXXXXXXX

@@ -50,9 +50,8 @@ func (d *Dataset) readHyperslabContiguous(
 	lo, hi := cols[0], cols[len(cols)-1]+1
 	// A span over the read limit (huge stride) is read element by element
 	// instead of as one allocation.
-	var span []byte
-	wide := core.CheckReadSize(hi-lo, es, d.file.maxReadBytes, "row span") != nil
-	if !wide {
+	var span []byte // nil: read element by element
+	if core.CheckReadSize(hi-lo, es, d.file.maxReadBytes, "row span") == nil {
 		span = make([]byte, (hi-lo)*es)
 	}
 	idx := make([]int, nd)
@@ -64,24 +63,10 @@ func (d *Dataset) readHyperslabContiguous(
 		}
 		at[nd-1] = lo
 		off := layout.DataAddress + calculateLinearOffset(at, dims)*es
-		if wide {
-			for _, c := range cols {
-				//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-				if _, err := d.file.reader.ReadAt(out[pos*es:(pos+1)*es], int64(off+(c-lo)*es)); err != nil {
-					return nil, fmt.Errorf("failed to read contiguous row: %w", err)
-				}
-				pos++
-			}
-		} else {
-			//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-			if _, err := d.file.reader.ReadAt(span, int64(off)); err != nil {
-				return nil, fmt.Errorf("failed to read contiguous row: %w", err)
-			}
-			for _, c := range cols {
-				copy(out[pos*es:(pos+1)*es], span[(c-lo)*es:(c-lo+1)*es])
-				pos++
-			}
+		if err := d.readContiguousRow(out[pos*es:], span, off, lo, es, cols); err != nil {
+			return nil, err
 		}
+		pos += uint64(len(cols))
 		// Advance the odometer over the outer dimensions.
 		i := nd - 2
 		for ; i >= 0; i-- {
@@ -96,6 +81,29 @@ func (d *Dataset) readHyperslabContiguous(
 		}
 	}
 	return core.ConvertToFloat64(out, datatype, n, d.file.maxReadBytes)
+}
+
+// readContiguousRow gathers the selected columns cols of the row starting at
+// file offset off (column lo) into out: through one read of span when span is
+// non-nil, element by element otherwise.
+func (d *Dataset) readContiguousRow(out, span []byte, off, lo, es uint64, cols []uint64) error {
+	if span == nil {
+		for i, c := range cols {
+			//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
+			if _, err := d.file.reader.ReadAt(out[uint64(i)*es:uint64(i+1)*es], int64(off+(c-lo)*es)); err != nil {
+				return fmt.Errorf("failed to read contiguous row: %w", err)
+			}
+		}
+		return nil
+	}
+	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
+	if _, err := d.file.reader.ReadAt(span, int64(off)); err != nil {
+		return fmt.Errorf("failed to read contiguous row: %w", err)
+	}
+	for i, c := range cols {
+		copy(out[uint64(i)*es:uint64(i+1)*es], span[(c-lo)*es:(c-lo+1)*es])
+	}
+	return nil
 }
 
 // selectedCoords lists the coordinates selected in dimension i, in output

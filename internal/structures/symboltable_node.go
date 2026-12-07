@@ -56,7 +56,7 @@ func ParseSymbolTableNode(r io.ReaderAt, address uint64, sb *core.Superblock) (*
 
 	entrySize := int(sb.LengthSize) + int(sb.OffsetSize) + 4 + 4 + 16
 	dataSize := int(numSymbols) * entrySize
-	if uint64(dataSize) > core.BlockLimit(r, address+8) {
+	if uint64(dataSize) > core.BlockLimit(r, address+8) { //nolint:gosec // G115: non-negative
 		return nil, fmt.Errorf("SNOD claims %d entries, past the end of the file", numSymbols)
 	}
 

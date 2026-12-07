@@ -692,18 +692,16 @@ func readContiguousData(r io.ReaderAt, addr, totalElements, elementSize, maxByte
 
 	// Probe the final byte. os.File.ReadAt reports io.EOF past end of file.
 	var probe [1]byte
-	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
 	if addr > math.MaxInt64 || totalBytes > math.MaxInt64-addr { // addr+totalBytes must not wrap
 		return nil, fmt.Errorf("dataset declares %d bytes at 0x%X, which extends past end of file", totalBytes, addr)
 	}
-	if _, err := r.ReadAt(probe[:], int64(addr+totalBytes-1)); err != nil {
+	if _, err := r.ReadAt(probe[:], int64(addr+totalBytes-1)); err != nil { //nolint:gosec // G115: bounded above
 		return nil, fmt.Errorf(
 			"dataset declares %d bytes at 0x%X, which extends past end of file: %w",
 			totalBytes, addr, err)
 	}
 
 	rawData := make([]byte, totalBytes)
-	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
 	if _, err := r.ReadAt(rawData, int64(addr)); err != nil {
 		return nil, fmt.Errorf("failed to read contiguous data: %w", err)
 	}

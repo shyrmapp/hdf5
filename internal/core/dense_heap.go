@@ -387,7 +387,7 @@ func (h *fractalHeap) indirect(addr, nrows, base, off, length uint64, level int)
 	if rowBits < 0 {
 		return nil, errors.New("invalid fractal heap doubling table: indirect block smaller than one row")
 	}
-	childRows := uint64(rowBits) + 1 //nolint:gosec // G115: non-negative
+	childRows := uint64(rowBits) + 1
 	return h.indirect(child, childRows, childOff, off, length, level+1)
 }
 

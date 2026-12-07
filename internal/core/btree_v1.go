@@ -102,7 +102,7 @@ func ParseBTreeV1Node(r io.ReaderAt, address uint64, offsetSize uint8, ndims int
 	entrySize := keySize + childSize
 	dataSize := int(node.EntriesUsed)*entrySize + keySize // +keySize for final key.
 
-	if uint64(dataSize) > blockLimit(r, address+uint64(headerSize)) {
+	if uint64(dataSize) > blockLimit(r, address+uint64(headerSize)) { //nolint:gosec // G115: non-negative
 		return nil, fmt.Errorf("b-tree node claims %d entries, past the end of the file", node.EntriesUsed)
 	}
 	data := make([]byte, dataSize)
