@@ -96,6 +96,9 @@ func LoadLocalHeap(r io.ReaderAt, address uint64, sb *core.Superblock) (*LocalHe
 	if err := utils.ValidateBufferSize(dataSegmentSize, utils.MaxStringSize, "local heap data segment"); err != nil {
 		return nil, err
 	}
+	if dataSegmentSize > core.BlockLimit(r, dataSegmentAddr) {
+		return nil, errors.New("local heap data segment extends past the end of the file")
+	}
 	heap.Data = make([]byte, dataSegmentSize)
 	if _, err := r.ReadAt(heap.Data, int64(dataSegmentAddr)); err != nil {
 		return nil, fmt.Errorf("local heap data read failed: %w", err)

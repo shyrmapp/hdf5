@@ -74,6 +74,9 @@ func ParseSymbolTableNode(r io.ReaderAt, address uint64, sb *core.Superblock) (*
 
 	// Read all entries.
 	dataSize := int(numSymbols) * entrySize
+	if uint64(dataSize) > core.BlockLimit(r, address+8) {
+		return nil, fmt.Errorf("SNOD claims %d entries, past the end of the file", numSymbols)
+	}
 	data := make([]byte, dataSize)
 
 	//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
