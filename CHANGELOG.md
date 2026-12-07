@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Dataset.ChunkDims()` returns a chunked dataset's chunk dimensions from the
+  layout message alone, without walking the chunk index.
+
+### Fixed
+
+- `ReadHyperslab` no longer fills defaults into the caller's `HyperslabSelection`.
+- Contiguous strided reads with a span over the read limit read element by
+  element instead of allocating the span.
+- Implicit chunk indexes above 4M chunks are rejected instead of materialised.
+
 ---
 
 ## [v0.18.0] - 2026-10-22
