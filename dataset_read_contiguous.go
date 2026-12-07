@@ -48,7 +48,13 @@ func (d *Dataset) readHyperslabContiguous(
 	}
 	cols := coords[nd-1]
 	lo, hi := cols[0], cols[len(cols)-1]+1
-	span := make([]byte, (hi-lo)*es)
+	// A span over the read limit (huge stride) is read element by element
+	// instead of as one allocation.
+	var span []byte
+	wide := core.CheckReadSize(hi-lo, es, d.file.maxReadBytes, "row span") != nil
+	if !wide {
+		span = make([]byte, (hi-lo)*es)
+	}
 	idx := make([]int, nd)
 	at := make([]uint64, nd)
 	pos := uint64(0)
@@ -58,13 +64,23 @@ func (d *Dataset) readHyperslabContiguous(
 		}
 		at[nd-1] = lo
 		off := layout.DataAddress + calculateLinearOffset(at, dims)*es
-		//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
-		if _, err := d.file.reader.ReadAt(span, int64(off)); err != nil {
-			return nil, fmt.Errorf("failed to read contiguous row: %w", err)
-		}
-		for _, c := range cols {
-			copy(out[pos*es:(pos+1)*es], span[(c-lo)*es:(c-lo+1)*es])
-			pos++
+		if wide {
+			for _, c := range cols {
+				//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
+				if _, err := d.file.reader.ReadAt(out[pos*es:(pos+1)*es], int64(off+(c-lo)*es)); err != nil {
+					return nil, fmt.Errorf("failed to read contiguous row: %w", err)
+				}
+				pos++
+			}
+		} else {
+			//nolint:gosec // G115: HDF5 addresses fit in int64 for io.ReaderAt interface
+			if _, err := d.file.reader.ReadAt(span, int64(off)); err != nil {
+				return nil, fmt.Errorf("failed to read contiguous row: %w", err)
+			}
+			for _, c := range cols {
+				copy(out[pos*es:(pos+1)*es], span[(c-lo)*es:(c-lo+1)*es])
+				pos++
+			}
 		}
 		// Advance the odometer over the outer dimensions.
 		i := nd - 2

@@ -161,7 +161,9 @@ func (d *Dataset) ReadHyperslab(selection *HyperslabSelection) (interface{}, err
 		return nil, fmt.Errorf("failed to parse dataspace: %w", err)
 	}
 
-	// Validate selection
+	// Validate on a copy: defaults are filled in and must not leak to the caller.
+	sel := *selection
+	selection = &sel
 	if err := validateHyperslabSelection(selection, dataspace.Dimensions); err != nil {
 		return nil, fmt.Errorf("invalid selection: %w", err)
 	}

@@ -294,3 +294,14 @@ func TestLZFPaddingClamped(t *testing.T) {
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(out), 1024)
 }
+
+// TestImplicitIndexEntryCap: 1-byte chunks fit the file but must not be
+// materialised one ChunkLocation each (~60x memory amplification).
+func TestImplicitIndexEntryCap(t *testing.T) {
+	layout := &DataLayoutMessage{ChunkSize: []uint64{1, 1}, DataAddress: 0x10, ChunkIndexType: ChunkIndexImplicit}
+	ds := &DataspaceMessage{Type: DataspaceSimple, Dimensions: []uint64{1 << 23}}
+	_, err := CollectChunksV4(bytes.NewReader(make([]byte, 1<<24)), layout, ds, hostileSB())
+	if err == nil || !bytes.Contains([]byte(err.Error()), []byte("exceed limit")) {
+		t.Fatalf("want exceed limit error, got %v", err)
+	}
+}
