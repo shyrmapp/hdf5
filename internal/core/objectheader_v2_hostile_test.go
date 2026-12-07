@@ -66,3 +66,20 @@ func TestParseV1Header_ZeroSizeMessagesCapped(t *testing.T) {
 	_, _, _, err := parseV1Header(bytes.NewReader(b), 0, sb)
 	require.Error(t, err)
 }
+
+// The checksummed block is parsed in place: peak allocation is about one block,
+// not the block plus a copy of every message.
+func TestParseV2Header_NoSecondCopyOfBlock(t *testing.T) {
+	var msgs []byte
+	for i := 0; i < 32; i++ {
+		msgs = append(msgs, byte(MsgDatatype), 0x60, 0xEA, 0) // 60000 data bytes
+		msgs = append(msgs, make([]byte, 60000)...)
+	}
+	b := v2Chunk(msgs, nil)
+	var m []*HeaderMessage
+	var err error
+	n := allocatedBytes(func() { m, _, err = parseV2Header(bytes.NewReader(b), 0, 2, nil, false) })
+	require.NoError(t, err)
+	require.Len(t, m, 32)
+	require.Less(t, n, uint64(len(b))*3/2)
+}

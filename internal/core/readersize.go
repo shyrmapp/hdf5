@@ -108,14 +108,14 @@ func verifyChecksum(block []byte, what string, addr uint64) error {
 }
 
 // verifyBlockChecksum reads the metadata block [start, end) and verifies its
-// trailing Jenkins checksum.
-func verifyBlockChecksum(r io.ReaderAt, start, end uint64, what string) error {
+// trailing Jenkins checksum. It returns the block so callers parse it without a second read.
+func verifyBlockChecksum(r io.ReaderAt, start, end uint64, what string) ([]byte, error) {
 	if end < start+4 || end-start > maxHeaderBlock || end-start > blockLimit(r, start) {
-		return fmt.Errorf("%s block at 0x%x has invalid extent", what, start)
+		return nil, fmt.Errorf("%s block at 0x%x has invalid extent", what, start)
 	}
 	buf := make([]byte, end-start)
 	if _, err := r.ReadAt(buf, int64(start)); err != nil { //nolint:gosec // G115: bounded by file size
-		return fmt.Errorf("%s checksum read failed: %w", what, err)
+		return nil, fmt.Errorf("%s checksum read failed: %w", what, err)
 	}
-	return verifyChecksum(buf, what, start)
+	return buf, verifyChecksum(buf, what, start)
 }
