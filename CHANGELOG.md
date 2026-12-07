@@ -22,10 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ExternalLink.Resolve`. External links are still returned by `File.Resolve`
   and `Walk` as metadata; the reader never opens the target file.
 
+### Fixed
+
+- A group whose parent symbol-table entry caches stale B-tree/heap addresses
+  (libhdf5 leaves them when it converts an old-style group to link messages,
+  e.g. on adding an external link) listed only the links from before the
+  conversion. Children now load from their own object header.
+- Deflate allocates each chunk buffer once at its known size instead of
+  growing it (OPERA DBZH decode: 672 MB -> 498 MB allocated).
+
 ### Changed
 
 - Read tests that built their input with the deleted writer now read
-  libhdf5-written fixtures (`testdata/c_interop/gen_read_suite.c`).
+  libhdf5-written fixtures (`testdata/c_interop/gen_read_suite.c`,
+  `gen_read_values.c`), with every value test run against both the earliest
+  and the latest file format.
 
 ---
 

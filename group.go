@@ -612,14 +612,10 @@ func (g *Group) loadChildren() error {
 					return fmt.Errorf("SNOD child name read failed: %w", err)
 				}
 
-				// For nested groups with CacheType=1, pass cached symbol table addresses.
-				var child Object
-				if snodEntry.CacheType == structures.CacheTypeSymbolTable && snodEntry.CachedBTreeAddr != 0 {
-					child, err = loadGroupWithCachedSymbolTable(g.file, snodEntry.ObjectAddress, childName,
-						snodEntry.CachedBTreeAddr, snodEntry.CachedHeapAddr)
-				} else {
-					child, err = loadObject(g.file, snodEntry.ObjectAddress, childName)
-				}
+				// A cached symbol table (CacheType=1) is only a hint and goes
+				// stale when libhdf5 converts the group to link messages; the
+				// child's own header is authoritative.
+				child, err := loadObject(g.file, snodEntry.ObjectAddress, childName)
 				if err != nil {
 					return fmt.Errorf("SNOD child load failed: %w", err)
 				}
@@ -634,15 +630,8 @@ func (g *Group) loadChildren() error {
 			return fmt.Errorf("link name read failed: %w", err)
 		}
 
-		// For nested groups with CacheType=1 (H5G_CACHED_STAB), use cached symbol table addresses.
-		// This is critical for v0 files where nested groups store their symbol table info in the parent SNOD entry.
-		var child Object
-		if entry.CacheType == structures.CacheTypeSymbolTable && entry.CachedBTreeAddr != 0 {
-			child, err = loadGroupWithCachedSymbolTable(g.file, entry.ObjectAddress, linkName,
-				entry.CachedBTreeAddr, entry.CachedHeapAddr)
-		} else {
-			child, err = loadObject(g.file, entry.ObjectAddress, linkName)
-		}
+		// The child's header, not a cached symbol table, is authoritative.
+		child, err := loadObject(g.file, entry.ObjectAddress, linkName)
 		if err != nil {
 			return fmt.Errorf("child load failed: %w", err)
 		}
@@ -838,32 +827,4 @@ func loadObject(file *File, address uint64, name string) (Object, error) {
 	default:
 		return nil, fmt.Errorf("unsupported object type: %d", header.Type)
 	}
-}
-
-// loadGroupWithCachedSymbolTable loads a group using cached symbol table addresses.
-// This is used for v0 files where nested groups have their symbol table info cached
-// in the parent SNOD entry (CacheType=1, H5G_CACHED_STAB).
-func loadGroupWithCachedSymbolTable(file *File, address uint64, name string, btreeAddr, heapAddr uint64) (*Group, error) {
-	group, err := sharedGroup(file, address, func() (*Group, error) {
-		g := &Group{
-			file:    file,
-			name:    name,
-			address: address,
-			symbolTable: &structures.SymbolTable{
-				Version:      1,
-				BTreeAddress: btreeAddr,
-				HeapAddress:  heapAddr,
-			},
-		}
-		// Load children using the cached symbol table addresses.
-		if err := g.loadChildren(); err != nil {
-			return nil, fmt.Errorf("load children with cached symbol table failed: %w", err)
-		}
-		return g, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	group.name = name
-	return group, nil
 }
