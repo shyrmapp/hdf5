@@ -193,7 +193,16 @@ func (fp *FilterPipelineMessage) ApplyFilters(data []byte, filterMask uint32, ma
 			continue
 		}
 
-		filtered, err := applyFilter(filter, result, maxOutput)
+		// A Fletcher32 earlier in the pipeline was applied before this
+		// filter, so this stage's output still carries its 4-byte checksum.
+		stageMax := maxOutput
+		for j := 0; j < i; j++ {
+			if fp.Filters[j].ID == FilterFletcher && filterMask&(1<<uint(j)) == 0 {
+				stageMax += 4
+			}
+		}
+
+		filtered, err := applyFilter(filter, result, stageMax)
 		if err != nil {
 			return nil, fmt.Errorf("filter %d (%s) failed: %w", filter.ID, filterName(filter.ID), err)
 		}
@@ -247,7 +256,7 @@ func applyFilter(filter Filter, data []byte, maxOutput uint64) ([]byte, error) {
 		return applyLZF(data, maxOutput)
 
 	case FilterSZIP:
-		return applySZIP(filter.ClientData, data)
+		return applySZIP(filter.ClientData, data, maxOutput)
 
 	default:
 		return nil, fmt.Errorf("unsupported filter ID: %d", filter.ID)
@@ -418,7 +427,7 @@ func lzfDecompress(input []byte, maxOutput uint64) ([]byte, error) {
 	}
 
 	// Pre-allocate output buffer (LZF typically achieves 40-50% compression).
-	output := make([]byte, 0, inLen*2)
+	output := make([]byte, 0, min(uint64(inLen)*2, maxOutput))
 	inPos := 0
 
 	for inPos < inLen {
@@ -485,6 +494,10 @@ func lzfDecompress(input []byte, maxOutput uint64) ([]byte, error) {
 		}
 	}
 
+	// The loop-top guard runs before each segment, so the last one can overshoot.
+	if uint64(len(output)) > maxOutput {
+		return nil, fmt.Errorf("lzf: decompressed data exceeds the %d byte chunk size", maxOutput)
+	}
 	return output, nil
 }
 

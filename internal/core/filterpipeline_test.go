@@ -417,7 +417,7 @@ func TestApplySZIP(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := applySZIP(tt.clientData, tt.data)
+			_, err := applySZIP(tt.clientData, tt.data, 0)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.wantErrContain)
 		})
@@ -431,7 +431,7 @@ func TestApplySZIPTruncatedDestLen(t *testing.T) {
 	// ppb=2, bpp=17 (pixelSize 4), pps=2 -> non-padded path.
 	cd := []uint32{0, 2, 17, 2}
 	for _, destLen := range []byte{9, 1} {
-		out, err := applySZIP(cd, []byte{destLen, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00})
+		out, err := applySZIP(cd, []byte{destLen, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, 0)
 		if err == nil {
 			require.LessOrEqual(t, len(out), int(destLen))
 		}
@@ -741,4 +741,14 @@ func gzipCompress(t *testing.T, data []byte) []byte {
 	err = w.Close()
 	require.NoError(t, err)
 	return buf.Bytes()
+}
+
+// A 4-byte header may claim up to MaxChunkSize of output; with the chunk's
+// real size known it must be refused before aec allocates for it.
+func TestApplySZIPHonoursMaxOutput(t *testing.T) {
+	cd := []uint32{0, 8, 8, 64}                  // bpp=8
+	data := []byte{0x00, 0x00, 0x00, 0x40, 0x00} // claims 1 GiB
+	_, err := applySZIP(cd, data, 4096)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "szip chunk")
 }
