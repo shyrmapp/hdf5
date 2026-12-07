@@ -42,7 +42,29 @@ func readFull(r io.ReaderAt, addr uint64, n int) ([]byte, error) {
 }
 
 // btreeV2 holds the header fields needed to walk a v2 B-tree.
+// byteBudget caps the cumulative bytes a walk may read: overlapping nodes at
+// distinct addresses defeat the per-address visited sets, so the sum is bounded
+// by the file size (or maxMetadataBlock when the reader cannot report one).
+type byteBudget struct{ left uint64 }
+
+func newByteBudget(r io.ReaderAt) *byteBudget {
+	n := uint64(maxMetadataBlock)
+	if sz, ok := readerSize(r); ok {
+		n = sz
+	}
+	return &byteBudget{left: n}
+}
+
+func (b *byteBudget) spend(n uint64) error {
+	if n > b.left {
+		return errors.New("metadata walk exceeds its read budget (overlapping nodes?)")
+	}
+	b.left -= n
+	return nil
+}
+
 type btreeV2 struct {
+	budget    *byteBudget
 	r         io.ReaderAt
 	sb        *Superblock
 	recType   uint8
@@ -63,7 +85,7 @@ func openBTreeV2(r io.ReaderAt, addr uint64, sb *Superblock) (*btreeV2, error) {
 		return nil, err
 	}
 	e := sb.Endianness
-	b := &btreeV2{r: r, sb: sb, recType: buf[5], visited: map[uint64]bool{}}
+	b := &btreeV2{r: r, sb: sb, recType: buf[5], visited: map[uint64]bool{}, budget: newByteBudget(r)}
 	nodeSize := e.Uint32(buf[6:])
 	recSize := int(e.Uint16(buf[10:]))
 	b.depth = int(e.Uint16(buf[12:]))
@@ -87,6 +109,9 @@ func (b *btreeV2) walk(addr, nrec uint64, depth int, out *[][]byte) error {
 	offU := uint64(b.sb.OffsetSize)
 
 	if depth == 0 {
+		if err := b.budget.spend(6 + nrec*rs + 4); err != nil {
+			return err
+		}
 		buf, err := readIndexBlob(b.r, addr, 6+nrec*rs+4, "BTLF")
 		if err != nil {
 			return err
@@ -97,6 +122,9 @@ func (b *btreeV2) walk(addr, nrec uint64, depth int, out *[][]byte) error {
 	ptr := offU + uint64(b.geo.nrecSize) //nolint:gosec // G115: small
 	if depth > 1 {
 		ptr += uint64(limitEncSize(b.geo.cumMaxNrec[depth-1])) //nolint:gosec // G115: small
+	}
+	if err := b.budget.spend(6 + nrec*rs + (nrec+1)*ptr + 4); err != nil {
+		return err
 	}
 	buf, err := readIndexBlob(b.r, addr, 6+nrec*rs+(nrec+1)*ptr+4, "BTIN")
 	if err != nil {
@@ -161,6 +189,13 @@ func (b *btreeV2) heapIDs() ([][]byte, error) {
 	return ids, nil
 }
 
+// heapBlockKey keys the block cache by kind and size as well as address: a
+// hostile file can reuse one address as both block kinds or at several sizes.
+type heapBlockKey struct {
+	addr, size uint64
+	indirect   bool
+}
+
 // fractalHeap holds the header fields needed to resolve heap IDs.
 type fractalHeap struct {
 	r          io.ReaderAt
@@ -175,7 +210,7 @@ type fractalHeap struct {
 	curRows    uint64
 	offBytes   int // heap offset width in IDs and block headers
 	lenBytes   int // object length width in managed IDs
-	blocks     map[uint64][]byte
+	blocks     map[heapBlockKey][]byte
 	blockBytes uint64 // summed size of cached direct blocks, capped at the file size
 }
 
@@ -208,7 +243,7 @@ func openFractalHeap(r io.ReaderAt, addr uint64, sb *Superblock) (*fractalHeap, 
 		return nil, err
 	}
 	h := &fractalHeap{r: r, sb: sb, idLen: int(e.Uint16(buf[5:])), flags: buf[9], maxManObj: uint64(e.Uint32(buf[10:])),
-		blocks: map[uint64][]byte{}}
+		blocks: map[heapBlockKey][]byte{}}
 	p := 14 + 10*ln + 2*off
 	h.width = uint64(e.Uint16(buf[p:]))
 	p += 2
@@ -277,7 +312,15 @@ func (h *fractalHeap) object(id []byte) ([]byte, error) {
 		if length > 1<<30 {
 			return nil, fmt.Errorf("huge heap object of %d bytes refused", length)
 		}
-		return readFull(h.r, utils.ReadUint(id[1:1+o], o, binary.LittleEndian), int(length))
+		objAddr := utils.ReadUint(id[1:1+o], o, binary.LittleEndian)
+		if length > blockLimit(h.r, objAddr) {
+			return nil, fmt.Errorf("huge heap object at 0x%X of %d bytes exceeds file", objAddr, length)
+		}
+		if total, ok := readerSize(h.r); ok && h.blockBytes+length > total {
+			return nil, fmt.Errorf("fractal heap objects exceed file size %d", total)
+		}
+		h.blockBytes += length
+		return readFull(h.r, objAddr, int(length))
 	}
 	return nil, fmt.Errorf("unsupported heap ID type %d", (id[0]>>4)&3)
 }
@@ -292,15 +335,16 @@ func (h *fractalHeap) managed(off, length uint64) ([]byte, error) {
 
 // indirectBlock returns the verified indirect block at addr with nrows rows.
 func (h *fractalHeap) indirectBlock(addr, nrows uint64) ([]byte, error) {
-	if b, ok := h.blocks[addr]; ok {
+	size := 5 + uint64(h.sb.OffsetSize) + uint64(h.offBytes) + nrows*h.width*uint64(h.sb.OffsetSize) + 4 //nolint:gosec // G115: small
+	key := heapBlockKey{addr, size, true}
+	if b, ok := h.blocks[key]; ok {
 		return b, nil
 	}
-	size := 5 + uint64(h.sb.OffsetSize) + uint64(h.offBytes) + nrows*h.width*uint64(h.sb.OffsetSize) + 4 //nolint:gosec // G115: small
 	b, err := readIndexBlob(h.r, addr, size, "FHIB")
 	if err != nil {
 		return nil, err
 	}
-	h.blocks[addr] = b
+	h.blocks[key] = b
 	return b, nil
 }
 
@@ -339,7 +383,11 @@ func (h *fractalHeap) indirect(addr, nrows, base, off, length uint64, level int)
 	if row < h.directRows() {
 		return h.direct(child, bs, childOff, off, length)
 	}
-	childRows := uint64(bits.TrailingZeros64(bs)-bits.TrailingZeros64(h.startBlock*h.width)) + 1 //nolint:gosec // G115: small non-negative bit counts
+	rowBits := bits.TrailingZeros64(bs) - bits.TrailingZeros64(h.startBlock*h.width)
+	if rowBits < 0 {
+		return nil, errors.New("invalid fractal heap doubling table: indirect block smaller than one row")
+	}
+	childRows := uint64(rowBits) + 1 //nolint:gosec // G115: non-negative
 	return h.indirect(child, childRows, childOff, off, length, level+1)
 }
 
@@ -347,7 +395,8 @@ func (h *fractalHeap) indirect(addr, nrows, base, off, length uint64, level int)
 // checksum (when the heap enables it) sits in the block header and covers the
 // whole block with the checksum field zeroed.
 func (h *fractalHeap) directBlock(addr, size uint64) ([]byte, error) {
-	if b, ok := h.blocks[addr]; ok {
+	key := heapBlockKey{addr, size, false}
+	if b, ok := h.blocks[key]; ok {
 		return b, nil
 	}
 	if err := utils.ValidateBufferSize(size, utils.MaxChunkSize, "fractal heap direct block"); err != nil {
@@ -380,7 +429,7 @@ func (h *fractalHeap) directBlock(addr, size uint64) ([]byte, error) {
 		}
 		binary.LittleEndian.PutUint32(b[at:], stored)
 	}
-	h.blocks[addr] = b
+	h.blocks[key] = b
 	return b, nil
 }
 
