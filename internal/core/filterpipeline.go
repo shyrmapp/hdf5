@@ -193,7 +193,16 @@ func (fp *FilterPipelineMessage) ApplyFilters(data []byte, filterMask uint32, ma
 			continue
 		}
 
-		filtered, err := applyFilter(filter, result, maxOutput)
+		// A Fletcher32 earlier in the pipeline was applied before this
+		// filter, so this stage's output still carries its 4-byte checksum.
+		stageMax := maxOutput
+		for j := 0; j < i; j++ {
+			if fp.Filters[j].ID == FilterFletcher && filterMask&(1<<uint(j)) == 0 {
+				stageMax += 4
+			}
+		}
+
+		filtered, err := applyFilter(filter, result, stageMax)
 		if err != nil {
 			return nil, fmt.Errorf("filter %d (%s) failed: %w", filter.ID, filterName(filter.ID), err)
 		}
