@@ -101,9 +101,10 @@ func gridChunkCount(grid []uint64) (uint64, error) {
 	return n, nil
 }
 
-// maxUnsizedEntries caps implicit-index entries when the reader cannot report
-// the file size.
-const maxUnsizedEntries = 1 << 24
+// maxImplicitEntries caps implicit-index entries: they are materialised (~60 B
+// each), and a file of 1-byte chunks would otherwise amplify ~60x in memory.
+// 4M chunks is far beyond any real implicit-indexed (fixed, unfiltered) dataset.
+const maxImplicitEntries = 1 << 22
 
 // linearToScaled converts a row-major linear chunk index into per-dimension
 // chunk grid coordinates.
@@ -190,7 +191,7 @@ func implicitChunkEntries(r io.ReaderAt, layout *DataLayoutMessage, grid []uint6
 	if n > blockLimit(r, layout.DataAddress)/max(chunkBytes, 1) {
 		return nil, fmt.Errorf("implicit chunk index: %d chunks of %d bytes do not fit in file", n, chunkBytes)
 	}
-	if _, known := readerSize(r); !known && n > maxUnsizedEntries {
+	if n > maxImplicitEntries {
 		return nil, fmt.Errorf("implicit chunk index: %d chunks exceed limit", n)
 	}
 	entries := make([]ChunkLocation, 0, min(n, 4096))
