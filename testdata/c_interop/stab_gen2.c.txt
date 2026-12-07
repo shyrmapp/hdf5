@@ -1,0 +1,15 @@
+#include <hdf5.h>
+#include <stdio.h>
+#include <stdlib.h>
+/* usage: gen2 out.h5 offsz lensz : anon group linked late, datasets inside */
+int main(int argc,char**argv){
+  hid_t fcpl=H5Pcreate(H5P_FILE_CREATE); H5Pset_sizes(fcpl,atoi(argv[2]),atoi(argv[3]));
+  hid_t fapl=H5Pcreate(H5P_FILE_ACCESS); H5Pset_libver_bounds(fapl,H5F_LIBVER_EARLIEST,H5F_LIBVER_V18);
+  hid_t f=H5Fcreate(argv[1],H5F_ACC_TRUNC,fcpl,fapl);
+  hid_t g=H5Gcreate_anon(f,H5P_DEFAULT,H5P_DEFAULT);
+  hsize_t d[1]={3}; hid_t sp=H5Screate_simple(1,d,NULL); int v[3]={1,2,3};
+  for(int i=0;i<5;i++){ char nm[32]; sprintf(nm,"d%05d",i);
+    hid_t ds=H5Dcreate2(g,nm,H5T_NATIVE_INT,sp,H5P_DEFAULT,H5P_DEFAULT,H5P_DEFAULT);
+    H5Dwrite(ds,H5T_NATIVE_INT,H5S_ALL,H5S_ALL,H5P_DEFAULT,v); H5Dclose(ds);}
+  H5Olink(g,f,"late",H5P_DEFAULT,H5P_DEFAULT);
+  H5Gclose(g); H5Fclose(f); return 0;}
