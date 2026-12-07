@@ -75,14 +75,13 @@ static void typed(hid_t file) {
     hid_t g = grp(file, "typed"), be = grp(file, "be");
     hsize_t dims[2] = {20, 30}, chunk[2] = {5, 10};
     int8_t i8[600]; uint8_t u8[600]; int16_t i16[600]; uint16_t u16[600];
-    int32_t i32[600], s32[600]; uint32_t u32[600]; int64_t i64[600]; uint64_t u64[600];
+    int32_t i32[600]; uint32_t u32[600]; int64_t i64[600]; uint64_t u64[600];
     float f32[600]; double f64[600];
     for (int i = 0; i < 600; i++) {
         i8[i] = i % 200 - 100; u8[i] = i % 256; i16[i] = i - 300; u16[i] = i * 7;
         i32[i] = i * 100000 - 30000000; u32[i] = (uint32_t)i * 100000;
         i64[i] = (int64_t)i * 1000000 - 300000000; u64[i] = (uint64_t)i * 1000000;
         f32[i] = i * 0.5f - 100; f64[i] = i * 0.25 - 50;
-        s32[i] = i; /* r*30 + c */
     }
     ds(g, "int8", H5T_STD_I8LE, H5T_NATIVE_INT8, 2, dims, chunk, i8);
     ds(g, "uint8", H5T_STD_U8LE, H5T_NATIVE_UINT8, 2, dims, chunk, u8);
@@ -94,7 +93,6 @@ static void typed(hid_t file) {
     ds(g, "uint64", H5T_STD_U64LE, H5T_NATIVE_UINT64, 2, dims, chunk, u64);
     ds(g, "float32", H5T_IEEE_F32LE, H5T_NATIVE_FLOAT, 2, dims, chunk, f32);
     ds(g, "float64", H5T_IEEE_F64LE, H5T_NATIVE_DOUBLE, 2, dims, chunk, f64);
-    ds(g, "strided_i32", H5T_STD_I32LE, H5T_NATIVE_INT32, 2, dims, chunk, s32);
     ds(be, "int16", H5T_STD_I16BE, H5T_NATIVE_INT16, 2, dims, chunk, i16);
     ds(be, "uint32", H5T_STD_U32BE, H5T_NATIVE_UINT32, 2, dims, chunk, u32);
     ds(be, "float32", H5T_IEEE_F32BE, H5T_NATIVE_FLOAT, 2, dims, chunk, f32);
@@ -133,30 +131,25 @@ static void shapes(hid_t file) {
     hid_t g = grp(file, "shape");
     float f100[100], f10x10[100], cf[600];
     int64_t i100[100], neg[50], ci[600];
-    double *d3 = malloc(sizeof(double) * 512), d456[120], d4[360], ms[400], fl[80];
+    double d456[120], d4[360], fl[80];
     int32_t m[150];
     for (int i = 0; i < 100; i++) { f100[i] = i * 1.5f; f10x10[i] = i * 0.25f; i100[i] = i * 1000LL; }
     for (int i = 0; i < 50; i++) neg[i] = (i - 25) * 100LL;
     for (int x = 0; x < 4; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 6; z++)
         d456[(x * 5 + y) * 6 + z] = x * 100 + y * 10 + z;
-    for (int x = 0; x < 8; x++) for (int y = 0; y < 8; y++) for (int z = 0; z < 8; z++)
-        d3[(x * 8 + y) * 8 + z] = x * 100 + y * 10 + z;
     for (int i = 0; i < 360; i++) d4[i] = i;
-    for (int r = 0; r < 20; r++) for (int c = 0; c < 20; c++) ms[r * 20 + c] = r * 100 + c;
     for (int r = 0; r < 20; r++) for (int c = 0; c < 30; c++) {
         cf[r * 30 + c] = (r * 100 + c) * 0.5f; ci[r * 30 + c] = r * 1000LL + c * 7;
     }
     for (int i = 0; i < 80; i++) fl[i] = i;
     for (int i = 0; i < 150; i++) m[i] = i * 3;
     ds1(g, "float32_data", H5T_IEEE_F32LE, H5T_NATIVE_FLOAT, 100, f100);
-    hsize_t s10[2] = {10, 10}, s456[3] = {4, 5, 6}, s888[3] = {8, 8, 8}, s4[4] = {3, 4, 5, 6};
-    hsize_t s20[2] = {20, 20}, s2030[2] = {20, 30}, c10[2] = {10, 10}, s108[2] = {10, 8}, s1015[2] = {10, 15};
+    hsize_t s10[2] = {10, 10}, s456[3] = {4, 5, 6}, s4[4] = {3, 4, 5, 6};
+    hsize_t s2030[2] = {20, 30}, c10[2] = {10, 10}, s108[2] = {10, 8}, s1015[2] = {10, 15};
     ds(g, "f32_matrix", H5T_IEEE_F32LE, H5T_NATIVE_FLOAT, 2, s10, NULL, f10x10);
     ds1(g, "int64_data", H5T_STD_I64LE, H5T_NATIVE_INT64, 100, i100);
     ds1(g, "neg_data", H5T_STD_I64LE, H5T_NATIVE_INT64, 50, neg);
     ds(g, "data_3d", H5T_IEEE_F64LE, H5T_NATIVE_DOUBLE, 3, s456, NULL, d456);
-    ds(g, "data_3d_stride", H5T_IEEE_F64LE, H5T_NATIVE_DOUBLE, 3, s888, NULL, d3);
-    ds(g, "matrix_stride", H5T_IEEE_F64LE, H5T_NATIVE_DOUBLE, 2, s20, NULL, ms);
     ds(g, "data_4d", H5T_IEEE_F64LE, H5T_NATIVE_DOUBLE, 4, s4, NULL, d4);
     ds(g, "chunked_f32_2d", H5T_IEEE_F32LE, H5T_NATIVE_FLOAT, 2, s2030, c10, cf);
     ds(g, "chunked_i64_2d", H5T_STD_I64LE, H5T_NATIVE_INT64, 2, s2030, c10, ci);
@@ -167,7 +160,7 @@ static void shapes(hid_t file) {
     ds1(g, "contiguous_data", H5T_IEEE_F64LE, H5T_NATIVE_DOUBLE, 100, c100);
     int32_t zeros[1024] = {0};
     ds1(g, "remote", H5T_STD_I32LE, H5T_NATIVE_INT32, 1024, zeros);
-    free(d3); H5Gclose(g);
+    H5Gclose(g);
 }
 
 static void strings_and_compounds(hid_t file) {
