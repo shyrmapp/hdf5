@@ -247,7 +247,7 @@ func applyFilter(filter Filter, data []byte, maxOutput uint64) ([]byte, error) {
 		return applyLZF(data, maxOutput)
 
 	case FilterSZIP:
-		return applySZIP(filter.ClientData, data)
+		return applySZIP(filter.ClientData, data, maxOutput)
 
 	default:
 		return nil, fmt.Errorf("unsupported filter ID: %d", filter.ID)

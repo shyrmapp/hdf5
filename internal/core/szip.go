@@ -85,7 +85,10 @@ func parseSZIPConfig(clientData []uint32) (szipConfig, error) {
 // the uncompressed size as a little-endian uint32 (written by H5Z_filter_szip),
 // followed by a raw CCSDS 121.0-B (AEC) stream. The decode path is a port of
 // SZ_BufftoBuffDecompress from libaec's sz_compat.c.
-func applySZIP(clientData []uint32, data []byte) ([]byte, error) {
+func applySZIP(clientData []uint32, data []byte, maxOutput uint64) ([]byte, error) {
+	if maxOutput == 0 || maxOutput > utils.MaxChunkSize {
+		maxOutput = utils.MaxChunkSize
+	}
 	c, err := parseSZIPConfig(clientData)
 	if err != nil {
 		return nil, err
@@ -94,7 +97,7 @@ func applySZIP(clientData []uint32, data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("szip: chunk shorter than 4-byte size header")
 	}
 	storedLen := binary.LittleEndian.Uint32(data)
-	if err := utils.ValidateBufferSize(uint64(storedLen), utils.MaxChunkSize, "szip chunk"); err != nil {
+	if err := utils.ValidateBufferSize(uint64(storedLen), maxOutput, "szip chunk"); err != nil {
 		return nil, err
 	}
 	destLen := int(storedLen)
@@ -108,7 +111,7 @@ func applySZIP(clientData []uint32, data []byte) ([]byte, error) {
 		scanlines = (destLen/c.pixelSize + c.pps - 1) / c.pps
 		bufSize = c.rsi * c.ppb * c.pixelSize * scanlines
 		//nolint:gosec // G115: product of validated non-negative ints
-		if err := utils.ValidateBufferSize(uint64(bufSize), utils.MaxChunkSize, "szip padded buffer"); err != nil {
+		if err := utils.ValidateBufferSize(uint64(bufSize), maxOutput, "szip padded buffer"); err != nil {
 			return nil, err
 		}
 	}
